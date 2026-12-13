@@ -16,7 +16,7 @@ namespace FLHook.NET {
         }
         public static int Initialize(string directory) {
             try {
-                Root=Path.GetFullPath(directory);Log("Bootstrap v0.2 entered: "+Root);
+                Root=Path.GetFullPath(directory);Log("Bootstrap v0.2.1 entered: "+Root);
                 if(IntPtr.Size!=4)throw new InvalidOperationException("x86 required");
                 AppDomain.CurrentDomain.AssemblyResolve+=ResolveSdk;
                 Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));
@@ -171,25 +171,35 @@ namespace FLHook.NET {
             }
             command=Dispatch;events=DispatchEvent;
             if(Register(command)!=1||RegisterEvents(events)!=1)throw new InvalidOperationException("Native registration failed");
-            Bootstrap.Log("Ready: "+plugins.Count+" plugin(s), "+commands.Count+" command(s), "+timers.Count+" timer(s)");return 0;
+            Bootstrap.Log("Ready: "+plugins.Count+" plugin(s), "+commands.Count+" command(s), "+timers.Count+" timer(s)");
+            var names=new List<string>(commands.Keys);names.Sort(StringComparer.OrdinalIgnoreCase);
+            Bootstrap.Log("Registered commands: "+String.Join(", ",names.ToArray()));
+            return 0;
         }
         private static int Dispatch(uint client,string text) {
             try {
-                if(String.IsNullOrEmpty(text)||text[0]!='/'||stopped)return 0;
-                int space=text.IndexOf(' ');
-                string cmd=(space<0?text.Substring(1):text.Substring(1,space-1)).ToLowerInvariant();
-                string args=space<0?"":text.Substring(space+1).Trim();
+                if(String.IsNullOrEmpty(text))return 0;
+                text=text.TrimEnd();
+                if(text.Length==0||text[0]!='/')return 0;
+                int space=1;
+                while(space<text.Length&&!Char.IsWhiteSpace(text[space]))space++;
+                string cmd=text.Substring(1,space-1).ToLowerInvariant();
+                string args=space==text.Length?"":text.Substring(space).Trim();
+                Bootstrap.Log("CMD enter client="+client+" name="+cmd+" stopped="+stopped);
+                if(stopped)return 0;
                 Player p=new Player(client);Handler h;
                 if(commands.TryGetValue(cmd,out h)) {
+                    Bootstrap.Log("CMD handler "+cmd+" -> "+h.Plugin.GetType().FullName+"."+h.Method.Name);
                     try {
                         object r=h.Method.Invoke(h.Plugin,h.Method.GetParameters().Length==1?new object[]{p}:new object[]{p,args});
-                        if(h.Method.ReturnType==typeof(void)||(bool)r)return 1;
+                        if(h.Method.ReturnType==typeof(void)||(bool)r){Bootstrap.Log("CMD handled "+cmd);return 1;}
                     }catch(Exception e){Bootstrap.Log("Command "+cmd+": "+e);p.Reply("Plugin command failed; see server log.");return 1;}
                 }
                 foreach(Plugin plugin in plugins) {
-                    try{if(plugin.OnCommand(p,cmd,args))return 1;}catch(Exception e){Bootstrap.Log(plugin.GetType().FullName+": "+e);}
+                    try{if(plugin.OnCommand(p,cmd,args)){Bootstrap.Log("CMD handled by OnCommand "+cmd);return 1;}}catch(Exception e){Bootstrap.Log(plugin.GetType().FullName+": "+e);}
                 }
-            }catch(Exception e){Bootstrap.Log(e.ToString());}
+                Bootstrap.Log("CMD unhandled "+cmd);
+            }catch(Exception e){Bootstrap.Log("CMD dispatcher: "+e);}
             return 0;
         }
         private static void DispatchEvent(int kind,uint client,uint a,uint b,string text) {
@@ -211,6 +221,7 @@ namespace FLHook.NET {
                 List<Handler> list;
                 if(handlers.TryGetValue(ev.Type,out list))foreach(var h in list)Invoke(h,new object[]{ev});
                 if(ev.Type==EventType.Shutdown) {
+                    Bootstrap.Log("Shutdown event received; stopping dispatcher");
                     lock(posts){stopped=true;posts.Clear();}
                     foreach(var p in plugins)try{p.OnUnload();}catch(Exception e){Bootstrap.Log(e.ToString());}
                 }
