@@ -38,6 +38,13 @@ public sealed class WelcomePlugin : Plugin {
         if(String.IsNullOrWhiteSpace(faction)){player.Reply("Usage: /csrep faction_nickname");return;}
         player.Reply(faction+": "+player.GetReputation(faction));
     }
+    [Command("csv03")]
+    public void V03(Player player) {
+        player.Reply("Rank: "+player.Rank+" | Kills: "+player.Kills+" | Assets: "+player.AssetValue);
+        Ship ship=player.Ship;
+        if(ship!=null)player.Reply("Ship archetype: "+ship.ArchetypeId+" | System: "+ship.SystemId+" | Mass: "+ship.Mass);
+        player.Reply("Current system ID: "+Universe.ResolveSystem(player.System));
+    }
     [Event(EventType.PlayerLaunch)]
     public void Launch(GameEvent e){Log("PlayerLaunch: "+e.ClientId+" ship "+e.A);}
 }
