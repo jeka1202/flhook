@@ -35,6 +35,17 @@ int main(int argc,char** argv) {
     if(!user(42,L"/csapitest"))return 9;
     auto api=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeSmokeApiPassed"));
     if(!api||!api())return 10;
-    puts("PASS: CLR, source compiler, commands, 40 API operations, events, timers, server-thread queue");
+    // Live regression: multiple different commands after launch must still be intercepted,
+    // including a second /cstest and commands with trailing whitespace.
+    const wchar_t* commands[]={L"/csinfo",L"/cscargo",L"/csplayers",L"/csstats",
+        L"/cspos",L"/csgroup",L"/csrep",L"/csrep\tli_n_grp",L"/cstest  "};
+    for(const auto* cmd:commands) {
+        update();
+        if(!user(42,cmd)||*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL) {
+            wprintf(L"Command regression failed: %ls\n",cmd);return 11;
+        }
+    }
+    if(user(42,L"/unhandled")||*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 12;
+    puts("PASS: CLR, source compiler, commands, 40 API operations, events, timers, server-thread queue, repeated live command routing");
     return 0;
 }
