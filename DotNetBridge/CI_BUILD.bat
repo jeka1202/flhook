@@ -53,5 +53,8 @@ popd
 if not "%RC%"=="0" exit /b %RC%
 findstr /L /C:"Cache hit ApiSmokePlugin" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"Cache hit Welcome" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
-echo CI smoke test passed (clean compilation and cached restart).
+findstr /L /C:"PROBE FAIL" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul && exit /b 1
+findstr /L /C:"PROBE PASS Ship archetype: 999" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
+findstr /L /C:"PROBE PASS Ship mass: 250.5" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
+echo CI smoke test passed (clean compilation, cached restart, corrected live object probe).
 exit /b 0
