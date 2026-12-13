@@ -4,3 +4,8 @@ EXPORTS
     FLBridge_Reply=_FLBridge_Reply@8
     FLBridge_Api=_FLBridge_Api@36
     FLBridge_RegisterEvents=_FLBridge_RegisterEvents@4
+    FLBridge_Extended=_FLBridge_Extended@36
+    FLBridge_RegisterRaw=_FLBridge_RegisterRaw@4
+    FLBridge_SubscribeRaw=_FLBridge_SubscribeRaw@8
+    FLBridge_TakeControl=_FLBridge_TakeControl@0
+    FLBridge_ConsolePrint=_FLBridge_ConsolePrint@4
