@@ -15,3 +15,4 @@ EXPORTS
     FLBridge_RegisterPurchase=_FLBridge_RegisterPurchase@4
     FLBridge_Industry=_FLBridge_Industry@16
     FLBridge_RegisterMining=_FLBridge_RegisterMining@4
+    FLBridge_MineAward=_FLBridge_MineAward@12
