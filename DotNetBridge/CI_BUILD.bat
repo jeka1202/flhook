@@ -18,7 +18,7 @@ copy /Y BUILD_PLUGINS.bat "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" >nul || exit /b 
 copy /Y README.md "%DIST%\README.md" >nul || exit /b 1
 call "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" || exit /b 1
 cd /d "%~dp0"
-cl /nologo /LD /O2 /EHsc /MD SmokeHook.cpp /link /MACHINE:X86 /DEF:SmokeHook.def /OUT:"%SMOKE%\FLHook.dll" || exit /b 1
+cl /nologo /LD /O2 /EHsc /MD SmokeHook.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\FLHook.dll" || exit /b 1
 cl /nologo /O2 /EHsc /MD Smoke.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\Smoke.exe" || exit /b 1
 xcopy /E /I /Y "%DIST%\FLHook.NET" "%SMOKE%\FLHook.NET" >nul || exit /b 1
 copy /Y "%DIST%\flhook_plugins\FLBridge.dll" "%SMOKE%\flhook_plugins\FLBridge.dll" >nul || exit /b 1
