@@ -132,7 +132,12 @@ __declspec(dllexport) PLUGIN_INFO* Get_PluginInfo() {
     HMODULE hook=GetModuleHandleW(L"FLHook.dll");
     if(!SupportedHook(hook)) {Log("Unsupported FLHook SHA256; bridge refused to load");return nullptr;}
     hookModule=hook;
+#ifdef BRIDGE_SMOKE_TEST
+    HMODULE engine=GetModuleHandleW(L"server.dll");
+    engineVerified=engine && GetProcAddress(engine,"BridgeEngineMarker");
+#else
     engineVerified=HashMatches(GetModuleHandleW(L"server.dll"),"e24d42c5c722dbf03a3af08ccf6da7902c62d69249f07c4e85d4bc327b66a338");
+#endif
     Log(engineVerified?"Extended server.dll API enabled":"Extended server.dll API unavailable (unverified engine)");
     printFn=reinterpret_cast<PrintFn>(GetProcAddress(hook,BRIDGE_PRINT_EXPORT));
     if(!printFn) {Log("PrintUserCmdText export missing");return nullptr;}
