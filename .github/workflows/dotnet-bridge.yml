@@ -1,7 +1,7 @@
-name: FLHook.NET v0.3.3 stock plugins
+name: FLHook.NET v0.4.0 stock plugins
 on:
   push:
-    branches: [dotnet-stock-plugins]
+    branches: [dotnet-stock-v04]
     paths:
       - 'DotNetBridge/**'
       - '.github/workflows/dotnet-bridge.yml'
@@ -22,6 +22,6 @@ jobs:
           call DotNetBridge\CI_BUILD.bat
       - uses: actions/upload-artifact@v4
         with:
-          name: FLHook.NET-v0.3.3-stock-x86
+          name: FLHook.NET-v0.4.0-stock-x86
           path: DotNetBridge/dist/
           if-no-files-found: error
