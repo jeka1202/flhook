@@ -67,8 +67,27 @@ static void __stdcall Raw6(unsigned p0,const void* p1) {
     }
     
 }
+// Dedicated bounded mining hooks, using the original MineAsteroid / collision pair.
+typedef int (__stdcall *MiningCallback)(int,unsigned,unsigned);
+static MiningCallback miningCallback=nullptr;
+extern "C" int __stdcall FLBridge_RegisterMining(MiningCallback cb) {
+    if(state!=1||GetCurrentThreadId()!=gameThread||miningCallback||!cb)return 0;
+    miningCallback=cb;return 1;
+}
+static bool HandleMining(int kind,unsigned client,unsigned projectile) {
+    if(state!=2||!commonVerified||!miningCallback||client<1||client>249||GetCurrentThreadId()!=gameThread||inEvent||inCommand||rawBusy)return false;
+    bool handled=false;inEvent=true;
+    try{handled=miningCallback(kind,client,projectile)==1;}catch(...){Log("Mining callback exception");}
+    inEvent=false;return handled;
+}
 static void __stdcall Raw7(const void* p0,unsigned p1) {
     returncode=DEFAULT_RETURNCODE;
+    // SSPMunitionCollisionInfo: projectile at 0, target at 8.
+    if(p0&&commonVerified&&state==2&&GetCurrentThreadId()==gameThread){
+        unsigned fields[3]={};SIZE_T got=0;
+        if(ReadProcessMemory(GetCurrentProcess(),p0,fields,sizeof(fields),&got)&&got==sizeof(fields)&&fields[2]==0)
+            if(HandleMining(2,p1,fields[0])){returncode=SKIPPLUGINS_NOFUNCTIONCALL;return;}
+    }
     if(RawInterested(7)) {
         RawPayload p={7,2,2,0,{0,(uint64_t)p1}};
         if(DispatchRaw(p) && false)returncode=SKIPPLUGINS_NOFUNCTIONCALL;
@@ -301,6 +320,7 @@ static void __stdcall Raw44(const void* p0,unsigned p1) {
 }
 static void __stdcall Raw46(unsigned p0,const void* p1,unsigned p2,unsigned p3,unsigned p4,unsigned p5) {
     returncode=DEFAULT_RETURNCODE;
+    if(HandleMining(1,p5,0)){returncode=SKIPPLUGINS_NOFUNCTIONCALL;return;}
     if(RawInterested(46)) {
         RawPayload p={46,6,61,1,{(uint64_t)p0,0,(uint64_t)p2,(uint64_t)p3,(uint64_t)p4,(uint64_t)p5}};
         if(DispatchRaw(p) && true)returncode=SKIPPLUGINS_NOFUNCTIONCALL;
@@ -1409,7 +1429,7 @@ static void AddRawHooks(PLUGIN_INFO* p) {
     // Numeric IDs, one per line; missing file = none. Only registered wrappers are usable.
     std::wstring path=Directory(moduleHandle)+L"..\\FLHook.NET\\HOOKS.txt";
     // Bounded purchase policy hooks are part of the normal bridge.
-    rawEnabled[66]=rawEnabled[86]=rawEnabled[88]=true;
+    rawEnabled[7]=rawEnabled[46]=rawEnabled[66]=rawEnabled[86]=rawEnabled[88]=true;
     FILE* f=nullptr;if(!_wfopen_s(&f,path.c_str(),L"rt")&&f){
         char line[128];while(fgets(line,sizeof(line),f)){
             char* end=nullptr;long id=strtol(line,&end,10);
