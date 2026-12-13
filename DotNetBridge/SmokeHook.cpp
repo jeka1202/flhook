@@ -4,7 +4,8 @@
 static bool extPassed=false, reloadOne=false,reloadTwo=false,apiPassed=false,replied=false, banned=false,reserved=false,npcDisabled=false;
 static unsigned playerCount=1,serverLoad=17;
 static bool stockRep=false,stockHelp=false,stockIFF=false,stockRefresh=false,stockOffline=false;
-static unsigned stockKicks=0;
+static unsigned stockKicks=0,fixtureBeams=0;
+static bool connArmed=false;
 static int fakeAccount=1;
 static std::string acctRoot="accounts\\\\";
 static int cash=123456,cargoCount=8;
@@ -21,6 +22,7 @@ __declspec(dllexport) void PrintUserCmdText(unsigned client,std::wstring format,
     stockHelp=stockHelp||(value&&wcsstr(value,L"Fixture help body"));
     stockIFF=stockIFF||(value&&wcsstr(value,L"Freelancer IFF granted"));
     stockRefresh=stockRefresh||(value&&wcsstr(value,L"Refreshing all characters"));
+    connArmed=connArmed||(value&&wcsstr(value,L"Redirecting undock"));
     apiPassed=apiPassed||(client==42&&format==L"%ls"&&value&&wcscmp(value,L"API tests passed")==0);
 }
 static bool Valid(unsigned id){return id==42;}
@@ -39,8 +41,16 @@ static std::wstring AccountId(void*){return L"fixture-account";}
 static unsigned Online(void*){return stockOffline?0xffffffff:42;}
 static int AccountDir(void*,std::wstring& dir){dir=L"fixture";return 0;}
 static int Two(WS,WS){return 0;}
+static int Beam(WS,WS base){
+    if(base==L"li06_05_base"||base==L"li01_01_base"){
+        auto move=reinterpret_cast<void(__cdecl*)(unsigned,unsigned)>(GetProcAddress(GetModuleHandleW(L"server.dll"),"BridgeFixtureLocation"));
+        if(!move)return 3;
+        bool target=base==L"li06_05_base";move(target?13:12,target?78:77);fixtureBeams++;
+    }
+    return 0;
+}
 static std::wstring System(unsigned){return L"li01";}
-static std::wstring Base(unsigned){return L"li01_01_base";}
+static std::wstring Base(unsigned id){return id==13?L"li06_05_base":L"li01_01_base";}
 static int Cargo(WS,std::list<HookCargo>& items,int& hold){HookCargo c={};c.slot=12;c.count=cargoCount;c.arch=999;c.status=0.75f;c.mounted=true;items.push_back(c);hold=50;return 0;}
 static int AddCargo(WS,unsigned arch,int n,bool){if(arch!=999)return 12;cargoCount+=n;return 0;}
 static int RemoveCargo(WS,unsigned slot,int n){if(slot!=12)return 12;cargoCount-=n;return 0;}
@@ -66,12 +76,14 @@ extern "C" __declspec(dllexport) int __cdecl BridgeSmokeReloadTwo(){return reloa
 extern "C" __declspec(dllexport) void __cdecl BridgeSmokeResetReload(){reloadOne=reloadTwo=false;}
 extern "C" __declspec(dllexport) int __cdecl BridgeSmokeStockPassed(){return stockRep&&stockHelp&&stockIFF&&stockRefresh;}
 extern "C" __declspec(dllexport) unsigned __cdecl BridgeSmokeStockKicks(){return stockKicks;}
+extern "C" __declspec(dllexport) unsigned __cdecl BridgeFixtureBeams(){return fixtureBeams;}
+extern "C" __declspec(dllexport) int __cdecl BridgeFixtureConnArmed(){return connArmed?1:0;}
 extern "C" __declspec(dllexport) FARPROC __cdecl BridgeSmokeResolve(unsigned ordinal) {
 #define F(n,f) case n:return reinterpret_cast<FARPROC>(&f)
     switch(ordinal) {
       F(86,Valid);F(76,PlayerInfo);F(78,Players);F(62,Cash);F(33,AddCash);
       F(94,Send);F(97,One);F(96,Two);F(77,System);F(46,Cargo);F(32,AddCargo);F(99,RemoveCargo);
-      F(79,Rep);F(107,SetRep);F(105,One);F(87,Kick);F(89,KickReason);F(42,Ban);F(90,One);F(43,Two);
+      F(79,Rep);F(107,SetRep);F(105,One);F(87,Kick);F(89,KickReason);F(42,Ban);F(90,One);F(43,Beam);
       F(72,Group);F(69,State);F(80,GetReserved);F(108,SetReserved);F(60,Base);F(81,System);
       F(64,ByShip);F(66,ByName);F(44,NPC);F(178,playerCount);F(179,serverLoad);F(174,npcDisabled);
       F(61,BaseHealth);F(50,Send);F(102,ResetRep);F(85,CharMenu);
