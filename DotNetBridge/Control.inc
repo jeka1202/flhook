@@ -9,6 +9,7 @@ static bool __cdecl ConsoleControl(void* cmd,const std::wstring& token) {
     else if(token==L"csplugins")action=2;
     else if(token==L"csautoon")action=3;
     else if(token==L"csautooff")action=4;
+    else if(token==L"cscommands")action=6;
     else if(token==L"tempban"||token==L"tempunban"||token==L"tempbans")action=5;
     else return false;
 #ifndef BRIDGE_SMOKE_TEST
@@ -45,7 +46,14 @@ extern "C" int __stdcall FLBridge_TakeControl() {
 extern "C" int __stdcall FLBridge_ConsolePrint(const wchar_t* text) {
     if(state!=2||GetCurrentThreadId()!=gameThread||!text||wcsnlen_s(text,2049)>2048)return 0;
 #ifdef BRIDGE_SMOKE_TEST
-    return 1;
+    // Capture real managed output for startup and formatting regression tests.
+    char utf8[8192]={};
+    int len=WideCharToMultiByte(CP_UTF8,0,text,-1,utf8,sizeof(utf8),nullptr,nullptr);
+    if(len<=0)return 0;
+    FILE* file=nullptr;
+    if(fopen_s(&file,"console-output.txt","ab")||!file)return 0;
+    size_t written=fwrite(utf8,1,len-1,file);fclose(file);
+    return written==static_cast<size_t>(len-1)?1:0;
 #else
     try {
         Hook<void(__cdecl*)(std::wstring,...)>(17)(std::wstring(L"%ls"),text);
