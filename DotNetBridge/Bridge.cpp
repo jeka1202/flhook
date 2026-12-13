@@ -118,13 +118,32 @@ static int __stdcall OnUpdate() {
     TickEvents();
     return 0;
 }
+// Trace slash-command routing only (never log arguments or normal chat).
+static void TraceCommand(const char* stage,unsigned client,const std::wstring& text,int result=0) {
+    wchar_t token[81]={};size_t n=0;
+    for(wchar_t ch:text) {
+        if(n>=80 || ch==L' ' || ch==L'\t' || ch==L'\r' || ch==L'\n')break;
+        token[n++]=ch;
+    }
+    char utf8[325]={};
+    WideCharToMultiByte(CP_UTF8,0,token,-1,utf8,sizeof(utf8),nullptr,nullptr);
+    char line[640];
+    sprintf_s(line,sizeof(line),"CMD %s client=%u thread=%lu updateThread=%lu state=%ld busy=%d len=%u token=%s result=%d",
+        stage,client,(unsigned long)GetCurrentThreadId(),(unsigned long)gameThread,(long)state,inCommand?1:0,
+        (unsigned)text.size(),utf8,result);
+    Log(line);
+}
 static bool __cdecl OnUserCommand(unsigned int client,const std::wstring& command) {
     returncode=DEFAULT_RETURNCODE;
-    if(state!=2 || !callback || inCommand || GetCurrentThreadId()!=gameThread ||
-       command.size()>4096 || command.empty() || command[0]!=L'/') return false;
+    if(command.empty() || command[0]!=L'/' || command.size()>4096)return false;
+    TraceCommand("enter",client,command);
+    if(state!=2 || !callback || inCommand || GetCurrentThreadId()!=gameThread) {
+        TraceCommand("blocked",client,command);return false;
+    }
     int handled=0; inCommand=true; activeClient=client;
-    try {handled=callback(client,command.c_str());} catch(...) {Log("Managed command failed");}
+    try {handled=callback(client,command.c_str());} catch(...) {Log("Managed command callback failed");}
     inCommand=false; activeClient=0;
+    TraceCommand("return",client,command,handled);
     if(handled) {returncode=SKIPPLUGINS_NOFUNCTIONCALL;return true;}
     return false;
 }
