@@ -27,6 +27,7 @@ extern "C" int __stdcall FLBridge_StockAccount(int op,const wchar_t* character,w
         }
         if(op==2){*number=Hook<unsigned(__cdecl*)(void*)>(65)(account);return 0;}
         if(op==3){
+            if(!engineVerified)return -2; // HkGetAccountDirName depends on a fixed server.dll RVA.
             std::wstring dir;
             int code=Hook<int(__cdecl*)(void*,std::wstring&)>(57)(account,dir);
             if(code)return code;
