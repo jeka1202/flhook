@@ -20,3 +20,6 @@ Accounts.Id(character), Accounts.OnlineClient(character), Accounts.SaveDirectory
 4. In local console: tempban <test-character> 1; disconnect, try reconnect, then tempunban <test-character>; test login again.
 5. Back up test account files, dock, /refresh; wait 10 seconds and reconnect. Check log for Successfully refreshed and inspect backups. Never use on production data before validation.
 CI uses mock FLHook/server plus synthetic save files and cannot establish live binary/gameplay compatibility. Original plugin features missing above are explicit; this pack is not yet complete 1:1 parity. Windows 7 untested.
+
+## v0.3.3 console display
+The active plugin generation is listed at startup (first ready tick) and after successful reload. `csplugins` displays an aligned table of loaded plugins, registered chat command and timer counts. `cscommands` lists registered chat commands grouped by plugin. Local console commands are not included in chat-command counts. A failed reload keeps the previous active generation number. Both views are saved in PLUGINS_STATUS.txt.
