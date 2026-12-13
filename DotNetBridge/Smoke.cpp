@@ -13,7 +13,7 @@ int main(int argc,char** argv) {
     if(!infoFn)return 2;
     PLUGIN_INFO* p=infoFn();
     if(argc>1&&strcmp(argv[1],"reject")==0){if(p)return 3;puts("Unsupported FLHook rejected");return 0;}
-    if(!p||p->lstHooks.size()!=30||p->bMayUnload||p->bMayPause)return 4;
+    if(!p||p->lstHooks.size()!=32||p->bMayUnload||p->bMayPause)return 4;
     typedef int (__stdcall *UpdateFn)();
     typedef bool (__cdecl *UserFn)(unsigned,const std::wstring&);
     typedef void (__stdcall *LaunchFn)(unsigned,unsigned);
@@ -21,6 +21,10 @@ int main(int argc,char** argv) {
     typedef void (__cdecl *DeathFn)(const std::wstring&,unsigned,unsigned,unsigned);
     UpdateFn update=nullptr;UserFn user=nullptr;LaunchFn launch=nullptr;CashFn cash=nullptr;DeathFn death=nullptr;
     CashFn cashBefore=nullptr;
+    typedef void (__stdcall *BuyFn)(const void*,unsigned);
+    typedef void (__stdcall *AddFn)(unsigned,const void*,int,float,bool,unsigned);
+    BuyFn buy=nullptr;AddFn add=nullptr;
+    struct BuyInfo {unsigned base,reserved,good;int count;};
     typedef bool (__cdecl *DamageFn)(unsigned,unsigned);
     typedef void (__cdecl *TimeFn)(double);
     typedef bool (__cdecl *ControlFn)(void*,const std::wstring&);
@@ -33,13 +37,15 @@ int main(int argc,char** argv) {
         if((int)h.eCallbackID==4)launch=reinterpret_cast<LaunchFn>(h.pFunc);
         if((int)h.eCallbackID==89)cash=reinterpret_cast<CashFn>(h.pFunc);
         if((int)h.eCallbackID==155)death=reinterpret_cast<DeathFn>(h.pFunc);
+        if((int)h.eCallbackID==66)buy=reinterpret_cast<BuyFn>(h.pFunc);
+        if((int)h.eCallbackID==86)add=reinterpret_cast<AddFn>(h.pFunc);
         if((int)h.eCallbackID==88)cashBefore=reinterpret_cast<CashFn>(h.pFunc);
         if((int)h.eCallbackID==154)damage=reinterpret_cast<DamageFn>(h.pFunc);
         if((int)h.eCallbackID==177)time=reinterpret_cast<TimeFn>(h.pFunc);
         if((int)h.eCallbackID==43)login=reinterpret_cast<LoginFn>(h.pFunc);
         if((int)h.eCallbackID==189)control=reinterpret_cast<ControlFn>(h.pFunc);
     }
-    if(!update||!user||!launch||!cash||!death||!cashBefore||!damage||!time||!control||!login)return 5;
+    if(!update||!user||!launch||!cash||!death||!cashBefore||!damage||!time||!control||!login||!buy||!add)return 5;
     // The status table must appear automatically, without a console command.
     DeleteFileA("console-output.txt");
     update();Sleep(160);update();
@@ -48,7 +54,7 @@ int main(int argc,char** argv) {
         return std::string(std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>());
     };
     std::string report=readText("console-output.txt");
-    if(report.find("FLHook.NET v0.3.3 | Generation 1")==std::string::npos||
+    if(report.find("FLHook.NET v0.4.0 | Generation 1")==std::string::npos||
        report.find("Chat cmds  Timers  Status")==std::string::npos||
        report.find("GetRep")==std::string::npos||
        report.find("HelpExpanded")==std::string::npos||
@@ -126,6 +132,32 @@ int main(int argc,char** argv) {
         fputs(version1,fp);fclose(fp);
         puts("PASS: new AppDomain activated, invalid reload rejected, old generation retained");
     }
+    // Actual source-plugin purchase policy, including follow-up item and cash requests.
+    BuyInfo denied={12,0,555,2},allowed={12,0,556,2},unrelated={12,0,777,2};
+    buy(&denied,42);if(*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL)return 45;
+    add(555,nullptr,2,1,false,42);if(*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL)return 46;
+    cashBefore(-50,42);if(*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL)return 47;
+    cashBefore(-50,42);if(*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 48;
+    buy(&allowed,42);if(*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 49;
+    buy(&unrelated,42);if(*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 50;
+    buy(&denied,42);buy(&allowed,42);add(556,nullptr,2,1,false,42);
+    if(*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 51;
+    cashBefore(-50,42);if(*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 52;
+    puts("PASS: restricted purchase denied; corresponding item/cash requests suppressed; allowed and unrelated purchases pass");
+    auto beams=reinterpret_cast<unsigned(__cdecl*)()>(GetProcAddress(hook,"BridgeFixtureBeams"));
+    auto commodity=reinterpret_cast<void(__cdecl*)(bool)>(GetProcAddress(engine,"BridgeFixtureCommodity"));
+    auto location=reinterpret_cast<void(__cdecl*)(unsigned,unsigned)>(GetProcAddress(engine,"BridgeFixtureLocation"));
+    if(!beams||!commodity||!location)return 53;
+    commodity(true);if(!user(42,L"/conn"))return 54;
+    unsigned beamsBefore=beams();launch(900,42);if(beams()!=beamsBefore)return 55;
+    commodity(false);location(12,77);
+    if(!user(42,L"/conn"))return 56;launch(900,42);
+    if(beams()!=beamsBefore+1)return 57;
+    if(!user(42,L"/return"))return 58;launch(900,42);
+    if(beams()!=beamsBefore+2)return 59;
+    if(!user(42,L"/return"))return 60;launch(900,42);
+    if(beams()!=beamsBefore+2)return 61;
+    puts("PASS: Connecticut round trip, commodity prohibition and one-shot return");
     if(!user(42,L"/rep")||!user(42,L"/rep*")||!user(42,L"/helpmenu fixture")||
        !user(42,L"/rules")||!user(42,L"/start")||!user(42,L"/freelancer")||!user(42,L"/refresh"))return 27;
     auto stock=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeSmokeStockPassed"));
