@@ -45,7 +45,7 @@ Built-in callbacks retain v0.2.1 behavior. 167 additional source-derived wrapper
 | 40 | PLUGIN_HkIServerImpl_JumpInComplete_AFTER | Built-in typed/console/command | |
 | 41 | PLUGIN_HkIServerImpl_SystemSwitchOutComplete | Opt-in, observation | unsigned int iShip; unsigned int iClientID |
 | 42 | PLUGIN_HkIServerImpl_SystemSwitchOutComplete_AFTER | Built-in typed/console/command | |
-| 43 | PLUGIN_HkIServerImpl_Login | Opt-in, observation | struct SLoginInfo const &li; unsigned int iClientID |
+| 43 | PLUGIN_HkIServerImpl_Login | Built-in account login policy (stock plugins) | Account ID copied; not raw pointer |
 | 44 | PLUGIN_HkIServerImpl_Login_BEFORE | Opt-in, observation | struct SLoginInfo const &li; unsigned int iClientID |
 | 45 | PLUGIN_HkIServerImpl_Login_AFTER | Built-in typed/console/command | |
 | 46 | PLUGIN_HkIServerImpl_MineAsteroid | Opt-in, cancellable | unsigned int p1; class Vector const &vPos; unsigned int iLookID; unsigned int iGoodID; unsigned int iCount; unsigned int iClientID |
