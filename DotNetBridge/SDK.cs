@@ -6,6 +6,8 @@ namespace FLHook.NET {
     public abstract class Plugin {
         public virtual void OnLoad() {}
         public virtual void OnUnload() {}
+        public virtual string OnAdminCommand(string command,string argument,string value) {return null;}
+        public virtual bool OnAccountLogin(uint clientId,string accountId) {return false;}
         public virtual bool OnCommand(Player player,string command,string arguments) {return false;}
         public virtual void OnEvent(GameEvent e) {}
         public string DataDirectory {get; internal set;}
