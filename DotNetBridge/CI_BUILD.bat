@@ -1,0 +1,38 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+set "CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+set "DIST=%CD%\dist"
+set "SMOKE=%CD%\smoke"
+mkdir "%DIST%\flhook_plugins" "%DIST%\FLHook.NET\Plugins" "%DIST%\FLHook.NET\Compiled" "%SMOKE%\flhook_plugins"
+cl /nologo /LD /O2 /EHsc /MD /D_WIN32_WINNT=0x0601 Bridge.cpp /link /MACHINE:X86 /DEF:Bridge.def /OUT:"%DIST%\flhook_plugins\FLBridge.dll" || exit /b 1
+dumpbin /exports "%DIST%\flhook_plugins\FLBridge.dll" > "%DIST%\native-exports.txt" || exit /b 1
+findstr /L /C:"?Get_PluginInfo@@YAPAUPLUGIN_INFO@@XZ" "%DIST%\native-exports.txt" >nul || exit /b 1
+findstr /L /C:"FLBridge_Register" "%DIST%\native-exports.txt" >nul || exit /b 1
+findstr /L /C:"FLBridge_Reply" "%DIST%\native-exports.txt" >nul || exit /b 1
+dumpbin /headers "%DIST%\flhook_plugins\FLBridge.dll" | findstr /C:"14C machine (x86)" || exit /b 1
+"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs || exit /b 1
+"%CSC%" /nologo /target:library /platform:x86 /optimize+ /reference:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" /out:"%DIST%\FLHook.NET\FLHook.NET.dll" Core.cs || exit /b 1
+copy /Y Welcome.cs "%DIST%\FLHook.NET\Plugins\Welcome.cs" >nul || exit /b 1
+copy /Y BUILD_PLUGINS.bat "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" >nul || exit /b 1
+copy /Y README.md "%DIST%\README.md" >nul || exit /b 1
+call "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" || exit /b 1
+cd /d "%~dp0"
+cl /nologo /LD /O2 /EHsc /MD SmokeHook.cpp /link /MACHINE:X86 /DEF:SmokeHook.def /OUT:"%SMOKE%\FLHook.dll" || exit /b 1
+cl /nologo /O2 /EHsc /MD Smoke.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\Smoke.exe" || exit /b 1
+xcopy /E /I /Y "%DIST%\FLHook.NET" "%SMOKE%\FLHook.NET" >nul || exit /b 1
+copy /Y "%DIST%\flhook_plugins\FLBridge.dll" "%SMOKE%\flhook_plugins\FLBridge.dll" >nul || exit /b 1
+pushd "%SMOKE%"
+Smoke.exe reject
+if errorlevel 1 (popd & exit /b 1)
+popd
+cl /nologo /LD /O2 /EHsc /MD /DBRIDGE_SMOKE_TEST /D_WIN32_WINNT=0x0601 Bridge.cpp /link /MACHINE:X86 /DEF:Bridge.def /OUT:"%SMOKE%\flhook_plugins\FLBridge.dll" || exit /b 1
+pushd "%SMOKE%"
+Smoke.exe
+set "RC=%ERRORLEVEL%"
+if exist FLHook.NET\FLHook.NET.log type FLHook.NET\FLHook.NET.log
+if exist flhook_plugins\FLBridge.log type flhook_plugins\FLBridge.log
+popd
+if not "%RC%"=="0" exit /b %RC%
+echo CI smoke test passed.
+exit /b 0
