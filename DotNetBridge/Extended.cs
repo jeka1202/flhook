@@ -61,7 +61,7 @@ ResolveLoadout=57,
 FindObject=58,
 NextSystem=59,
 NextBase=60,
-FromGood=61,IsCommodity=62,MarketPrice=63}
+FromGood=61,IsCommodity=62,MarketPrice=63,ReputationGroup=64}
     internal static class Extended {
         [DllImport("FLBridge.dll",EntryPoint="FLBridge_Extended",CharSet=CharSet.Unicode,ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
         private static extern int Invoke(int op,uint id,uint other,int value,float x,float y,float z,string text,IntPtr output);
