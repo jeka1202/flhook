@@ -60,7 +60,7 @@ ExtResolveLoadout=57,
 ExtFindObject=58,
 ExtNextSystem=59,
 ExtNextBase=60,
-ExtFromGood=61,ExtIsCommodity=62,ExtMarketPrice=63};
+ExtFromGood=61,ExtIsCommodity=62,ExtMarketPrice=63,ExtReputationGroup=64};
 extern "C" int __stdcall FLBridge_Extended(int op,unsigned id,unsigned other,int value,
     float x,float y,float z,const wchar_t* text,ApiRecord* out) {
     if(!out)return -3;
@@ -172,6 +172,7 @@ extern "C" int __stdcall FLBridge_Extended(int op,unsigned id,unsigned other,int
         case ExtResolveBase:{code=Engine<int(__cdecl*)(unsigned&,const char*)>("?GetBaseID@pub@@YAHAAIPBD@Z")(r.a,nick.c_str());break;}
         case ExtResolveShip:{code=Engine<int(__cdecl*)(unsigned&,const char*)>("?GetShipID@pub@@YAHAAIPBD@Z")(r.a,nick.c_str());break;}
         case ExtResolveEquipment:{code=Engine<int(__cdecl*)(unsigned&,const char*)>("?GetEquipmentID@pub@@YAHAAIPBD@Z")(r.a,nick.c_str());break;}
+        case ExtReputationGroup:{code=Engine<int(__cdecl*)(unsigned&,const char*)>("?GetReputationGroup@Reputation@pub@@YAHAAIPBD@Z")(r.a,nick.c_str());break;}
         case ExtResolveGood:{code=Engine<int(__cdecl*)(unsigned&,const char*)>("?GetGoodID@pub@@YAHAAIPBD@Z")(r.a,nick.c_str());break;}
         case ExtResolveLoadout:{code=Engine<int(__cdecl*)(unsigned&,const char*)>("?GetLoadoutID@pub@@YAHAAIPBD@Z")(r.a,nick.c_str());break;}
         case ExtFindObject:{code=Engine<int(__cdecl*)(const unsigned&,const char*,unsigned&)>("?Find@System@pub@@YAHABIPBDAAI@Z")(id,nick.c_str(),r.a);break;}
