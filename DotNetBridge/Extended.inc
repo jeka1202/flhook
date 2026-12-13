@@ -60,7 +60,7 @@ ExtResolveLoadout=57,
 ExtFindObject=58,
 ExtNextSystem=59,
 ExtNextBase=60,
-ExtFromGood=61};
+ExtFromGood=61,ExtIsCommodity=62,ExtMarketPrice=63};
 extern "C" int __stdcall FLBridge_Extended(int op,unsigned id,unsigned other,int value,
     float x,float y,float z,const wchar_t* text,ApiRecord* out) {
     if(!out)return -3;
@@ -102,6 +102,18 @@ extern "C" int __stdcall FLBridge_Extended(int op,unsigned id,unsigned other,int
             if(!code&&good)code=Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetArchetypeID@SpaceObj@pub@@YAHABIAAI@Z")(good,r.a);
             else if(!code)code=-2;
             if(!code&&!r.a)code=-2;
+            break;
+        }
+        case ExtIsCommodity: {
+            if(!id)return -3;
+            bool value=false;
+            code=Engine<int(__cdecl*)(const unsigned&,bool&)>("?IsCommodity@pub@@YAHABIAA_N@Z")(id,value);
+            r.a=value?1u:0u;break;
+        }
+        case ExtMarketPrice: {
+            if(!id||!other)return -3;
+            code=Engine<int(__cdecl*)(unsigned,unsigned,float&)>("?GetPrice@Market@pub@@YAHIIAAM@Z")(id,other,r.x);
+            if(!code&&(!std::isfinite(r.x)||r.x<0))return -2;
             break;
         }
         case ExtFromGood: {
