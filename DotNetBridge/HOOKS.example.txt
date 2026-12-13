@@ -1,0 +1,4 @@
+# Optional: copy to HOOKS.txt to enable ONLY the selected experimental callbacks.
+# 88 ReqChangeCash before (cancellable)
+# 154 AllowPlayerDamage (cancellable)
+# 177 Update_Time (high frequency, observation)
