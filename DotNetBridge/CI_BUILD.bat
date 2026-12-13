@@ -11,12 +11,15 @@ findstr /L /C:"?Get_PluginInfo@@YAPAUPLUGIN_INFO@@XZ" "%DIST%\native-exports.txt
 findstr /L /C:"FLBridge_Register" "%DIST%\native-exports.txt" >nul || exit /b 1
 findstr /L /C:"FLBridge_Reply" "%DIST%\native-exports.txt" >nul || exit /b 1
 dumpbin /headers "%DIST%\flhook_plugins\FLBridge.dll" | findstr /C:"14C machine (x86)" || exit /b 1
-"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs || exit /b 1
-"%CSC%" /nologo /target:library /platform:x86 /optimize+ /reference:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" /out:"%DIST%\FLHook.NET\FLHook.NET.dll" Core.cs || exit /b 1
+"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs Extended.cs RawHooks.cs || exit /b 1
+"%CSC%" /nologo /target:library /platform:x86 /optimize+ /reference:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" /out:"%DIST%\FLHook.NET\FLHook.NET.dll" Core.cs RuntimeHost.cs || exit /b 1
 copy /Y Welcome.cs "%DIST%\FLHook.NET\Plugins\Welcome.cs" >nul || exit /b 1
 copy /Y BUILD_PLUGINS.bat "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" >nul || exit /b 1
 copy /Y README.md "%DIST%\README.md" >nul || exit /b 1
 copy /Y API.md "%DIST%\API.md" >nul || exit /b 1
+copy /Y HOOK_CATALOG.md "%DIST%\HOOK_CATALOG.md" >nul || exit /b 1
+copy /Y V03_API.md "%DIST%\V03_API.md" >nul || exit /b 1
+copy /Y HOOKS.example.txt "%DIST%\FLHook.NET\HOOKS.example.txt" >nul || exit /b 1
 copy /Y UNBLOCK.bat "%DIST%\FLHook.NET\UNBLOCK.bat" >nul || exit /b 1
 call "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" || exit /b 1
 cd /d "%~dp0"
@@ -25,6 +28,9 @@ cl /nologo /LD /O2 /EHsc /MD SmokeEngine.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\se
 cl /nologo /O2 /EHsc /MD Smoke.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\Smoke.exe" || exit /b 1
 xcopy /E /I /Y "%DIST%\FLHook.NET" "%SMOKE%\FLHook.NET" >nul || exit /b 1
 copy /Y ApiSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ApiSmokePlugin.cs" >nul || exit /b 1
+copy /Y ExtendedSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ExtendedSmokePlugin.cs" >nul || exit /b 1
+copy /Y ReloadSmoke.cs "%SMOKE%\FLHook.NET\Plugins\ReloadSmoke.cs" >nul || exit /b 1
+(echo 88& echo 154& echo 177) > "%SMOKE%\FLHook.NET\HOOKS.txt"
 del /Q "%SMOKE%\FLHook.NET\Compiled\*.dll"
 copy /Y "%DIST%\flhook_plugins\FLBridge.dll" "%SMOKE%\flhook_plugins\FLBridge.dll" >nul || exit /b 1
 pushd "%SMOKE%"
@@ -40,7 +46,7 @@ if exist flhook_plugins\FLBridge.log type flhook_plugins\FLBridge.log
 popd
 if not "%RC%"=="0" exit /b %RC%
 pushd "%SMOKE%"
-Smoke.exe
+Smoke.exe cached
 set "RC=%ERRORLEVEL%"
 if exist FLHook.NET\FLHook.NET.log type FLHook.NET\FLHook.NET.log
 popd
