@@ -16,8 +16,10 @@ dumpbin /headers "%DIST%\flhook_plugins\FLBridge.dll" | findstr /C:"14C machine 
 copy /Y Welcome.cs "%DIST%\FLHook.NET\Plugins\Welcome.cs" >nul || exit /b 1
 copy /Y StockPlugins\*.cs "%DIST%\FLHook.NET\Plugins\" >nul || exit /b 1
 mkdir "%DIST%\FLHook.NET\Defaults"
+copy /Y DefaultsV04\*.cfg "%DIST%\FLHook.NET\Defaults\" >nul || exit /b 1
 copy /Y "..\Binaries\bin-conf\flhook_plugins\laz_help.cfg" "%DIST%\FLHook.NET\Defaults\laz_help.cfg" >nul || exit /b 1
 copy /Y STOCK_PLUGINS.md "%DIST%\STOCK_PLUGINS.md" >nul || exit /b 1
+copy /Y V04_STOCK.md "%DIST%\V04_STOCK.md" >nul || exit /b 1
 copy /Y BUILD_PLUGINS.bat "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" >nul || exit /b 1
 copy /Y README.md "%DIST%\README.md" >nul || exit /b 1
 copy /Y API.md "%DIST%\API.md" >nul || exit /b 1
@@ -45,6 +47,23 @@ echo help = fixture, Fixture help, ^<TEXT^>Fixture help body^</TEXT^>
 echo help = rules, Rules, ^<TEXT^>Fixture rules^</TEXT^>
 echo help = start, Start, ^<TEXT^>Fixture start^</TEXT^>
 ) > "%SMOKE%\flhook_plugins\laz_help.cfg"
+(
+echo [General]
+echo Enabled = yes
+echo TargetBase = li06_05_base
+echo TargetSystem = li06
+echo RestrictedSystem = iw09
+) > "%SMOKE%\flhook_plugins\conn.cfg"
+(
+echo [config]
+echo enabled = yes
+echo [commodity]
+echo commodity = fixture_denied
+echo tag = NO_MATCH
+echo [commodity]
+echo commodity = fixture_allowed
+echo tag = CI
+) > "%SMOKE%\flhook_plugins\commodity_restrictions.cfg"
 (
 echo [Player]
 echo name = CI Pilot
