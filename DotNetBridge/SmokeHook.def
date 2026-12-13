@@ -1,0 +1,4 @@
+LIBRARY FLHook
+EXPORTS
+    BridgeSmokeMarker=_BridgeSmokeMarker
+    BridgeSmokeReplied=_BridgeSmokeReplied
