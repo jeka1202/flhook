@@ -1,0 +1,38 @@
+// Local FLHook console only. The exact pinned binary exports CConsole::DoPrint;
+// compare the first virtual slot rather than trusting a username or a chat command.
+static volatile LONG pendingControl=0;
+static bool __cdecl ConsoleControl(void* cmd,const std::wstring& token) {
+    returncode=DEFAULT_RETURNCODE;
+    if(state!=2||!cmd||GetCurrentThreadId()!=gameThread)return false;
+    LONG action=0;
+    if(token==L"csreload")action=1;
+    else if(token==L"csplugins")action=2;
+    else if(token==L"csautoon")action=3;
+    else if(token==L"csautooff")action=4;
+    else return false;
+#ifndef BRIDGE_SMOKE_TEST
+    FARPROC expected=GetProcAddress(hookModule,"?DoPrint@CConsole@@UAEXABV?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@@Z");
+    if(!expected||!*reinterpret_cast<FARPROC**>(cmd)||(*reinterpret_cast<FARPROC**>(cmd))[0]!=expected)return false;
+#else
+    if(cmd!=reinterpret_cast<void*>(1))return false;
+#endif
+    if(InterlockedCompareExchange(&pendingControl,action,0)!=0) {
+        Log("Console control request already pending");
+    }else Log("Local console control request accepted");
+    returncode=SKIPPLUGINS_NOFUNCTIONCALL;return true;
+}
+extern "C" int __stdcall FLBridge_TakeControl() {
+    if(state!=2||GetCurrentThreadId()!=gameThread)return 0;
+    return InterlockedExchange(&pendingControl,0);
+}
+extern "C" int __stdcall FLBridge_ConsolePrint(const wchar_t* text) {
+    if(state!=2||GetCurrentThreadId()!=gameThread||!text||wcsnlen_s(text,2049)>2048)return 0;
+#ifdef BRIDGE_SMOKE_TEST
+    return 1;
+#else
+    try {
+        Hook<void(__cdecl*)(std::wstring,...)>(17)(std::wstring(L"%ls"),text);
+        return 1;
+    }catch(...){return 0;}
+#endif
+}
