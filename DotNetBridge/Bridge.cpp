@@ -3,6 +3,7 @@
 #include <wincrypt.h>
 #include <cwchar>
 #include <cstring>
+#include <cstdio>
 #pragma comment(lib,"mscoree.lib")
 #pragma comment(lib,"advapi32.lib")
 typedef int (__stdcall *CommandCallback)(unsigned int,const wchar_t*);
@@ -87,10 +88,18 @@ static bool StartClr() {
     if(SUCCEEDED(hr)) hr=info->GetInterface(CLSID_CLRRuntimeHost,IID_ICLRRuntimeHost,(void**)&host);
     if(SUCCEEDED(hr)) hr=host->Start();
     std::wstring root=Directory(moduleHandle)+L"..\\FLHook.NET\\";
+    wchar_t full[32768];
+    DWORD n=GetFullPathNameW(root.c_str(),32768,full,nullptr);
+    if(n && n<32768) root.assign(full,n);
     std::wstring assembly=root+L"FLHook.NET.dll";
+    char diag[256];
+    sprintf_s(diag,sizeof(diag),"CLR host startup HRESULT=0x%08lX; managed assembly exists=%d",(unsigned long)hr,GetFileAttributesW(assembly.c_str())!=INVALID_FILE_ATTRIBUTES);
+    Log(diag);
     DWORD result=1;
     if(SUCCEEDED(hr)) hr=host->ExecuteInDefaultAppDomain(assembly.c_str(),
         L"FLHook.NET.Bootstrap",L"Initialize",root.c_str(),&result);
+    sprintf_s(diag,sizeof(diag),"ExecuteInDefaultAppDomain HRESULT=0x%08lX result=%lu callback=%d",(unsigned long)hr,(unsigned long)result,callback!=nullptr);
+    Log(diag);
     if(host) host->Release(); if(info) info->Release(); if(meta) meta->Release();
     if(FAILED(hr)||result!=0||!callback) {callback=nullptr;Log("CLR initialization failed; see managed log");return false;}
     Log("CLR initialized; C# command dispatcher ready");return true;
