@@ -22,6 +22,8 @@ namespace FLHook.NET {
         public int Command(uint client,string text){return Runner.Dispatch(client,text);}
         public void Event(int kind,uint client,uint a,uint b,string text){Runner.DispatchEvent(kind,client,a,b,text);}
         public int Raw(uint id,uint count,uint mask,uint flags,ulong[] args){return Runner.DispatchRaw(id,count,mask,flags,args);}
+        public string Admin(string cmd,string a,string b){return Runner.Admin(cmd,a,b);}
+        public bool DenyLogin(uint client,string account){return Runner.DenyLogin(client,account);}
         public uint[] Subscriptions(){return Runner.RawSubscriptions();}
         public string Status(){return Runner.Status();}
         public void Stop(){Runner.Stop();}
@@ -34,6 +36,14 @@ namespace FLHook.NET {
         private delegate void EventCallback(int kind,uint client,uint a,uint b,[MarshalAs(UnmanagedType.LPWStr)]string text);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int RawCallback(IntPtr payload);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall,CharSet=CharSet.Unicode)]
+        private delegate int StockAdminCallback([MarshalAs(UnmanagedType.LPWStr)]string command,[MarshalAs(UnmanagedType.LPWStr)]string a,[MarshalAs(UnmanagedType.LPWStr)]string b);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall,CharSet=CharSet.Unicode)]
+        private delegate int StockLoginCallback(uint client,[MarshalAs(UnmanagedType.LPWStr)]string account);
+        [DllImport("FLBridge.dll",EntryPoint="FLBridge_RegisterStock",ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
+        private static extern int RegisterStock(StockAdminCallback admin,StockLoginCallback login);
+        private static readonly StockAdminCallback stockAdmin=DispatchAdmin;
+        private static readonly StockLoginCallback stockLogin=DispatchLogin;
         [DllImport("FLBridge.dll",EntryPoint="FLBridge_Register",ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
         private static extern int Register(CommandCallback cb);
         [DllImport("FLBridge.dll",EntryPoint="FLBridge_RegisterEvents",ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
@@ -60,7 +70,7 @@ namespace FLHook.NET {
         private static string PathAt(string name){return Path.Combine(Bootstrap.Root,name);}
         internal static int Initialize() {
             if(Marshal.SizeOf(typeof(RawPayload))!=80)throw new InvalidOperationException("raw ABI size mismatch");
-            if(Register(command)!=1||RegisterEvents(events)!=1||RegisterRaw(raw)!=1)throw new InvalidOperationException("Native registration failed");
+            if(Register(command)!=1||RegisterEvents(events)!=1||RegisterRaw(raw)!=1||RegisterStock(stockAdmin,stockLogin)!=1)throw new InvalidOperationException("Native registration failed");
             autoReload=File.Exists(PathAt("AUTO_RELOAD.txt"));
             if(!Reload())return 1;
             return 0;
@@ -113,7 +123,7 @@ namespace FLHook.NET {
         }
         private static void WriteStatus() {
             try {
-                string status="FLHook.NET v0.3.1; generation "+generation+"; auto reload="+autoReload+Environment.NewLine+
+                string status="FLHook.NET v0.3.2; generation "+generation+"; auto reload="+autoReload+Environment.NewLine+
                     (active==null?"No active generation":active.Status())+Environment.NewLine+"Experimental subscriptions: "+(subscriptions.Length==0?"none":String.Join(",",Array.ConvertAll(subscriptions,x=>x.ToString())));
                 File.WriteAllText(PathAt("PLUGINS_STATUS.txt"),status);
                 Bootstrap.Log(status);
@@ -156,6 +166,19 @@ namespace FLHook.NET {
                     Release(activeDomain,active);activeDomain=null;active=null;
                 }
             }catch(Exception e){Bootstrap.Log("Domain event: "+e);}
+        }
+        private static int DispatchAdmin(string cmd,string a,string b) {
+            if(closing||busy||active==null)return 0;
+            try {
+                string reply=active.Admin(cmd,a,b);
+                if(reply==null)return 0;
+                ConsolePrint((reply.Length>2000?reply.Substring(0,2000):reply)+Environment.NewLine);
+                return 1;
+            }catch(Exception e){Bootstrap.Log("Admin command failed: "+e);ConsolePrint("ERR plugin command failed\n");return 1;}
+        }
+        private static int DispatchLogin(uint client,string account) {
+            try{return !closing&&!busy&&active!=null&&active.DenyLogin(client,account)?1:0;}
+            catch(Exception e){Bootstrap.Log("Login policy failed: "+e.GetType().Name);return 0;}
         }
         private static int DispatchRaw(IntPtr ptr) {
             if(ptr==IntPtr.Zero||closing||busy||active==null)return 0;
