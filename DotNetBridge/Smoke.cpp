@@ -11,7 +11,7 @@ int main(int argc,char** argv) {
     if(!infoFn)return 2;
     PLUGIN_INFO* p=infoFn();
     if(argc>1&&strcmp(argv[1],"reject")==0){if(p)return 3;puts("Unsupported FLHook rejected");return 0;}
-    if(!p||p->lstHooks.size()!=29||p->bMayUnload||p->bMayPause)return 4;
+    if(!p||p->lstHooks.size()!=30||p->bMayUnload||p->bMayPause)return 4;
     typedef int (__stdcall *UpdateFn)();
     typedef bool (__cdecl *UserFn)(unsigned,const std::wstring&);
     typedef void (__stdcall *LaunchFn)(unsigned,unsigned);
@@ -22,6 +22,8 @@ int main(int argc,char** argv) {
     typedef bool (__cdecl *DamageFn)(unsigned,unsigned);
     typedef void (__cdecl *TimeFn)(double);
     typedef bool (__cdecl *ControlFn)(void*,const std::wstring&);
+    typedef void (__stdcall *LoginFn)(const void*,unsigned);
+    LoginFn login=nullptr;
     DamageFn damage=nullptr;TimeFn time=nullptr;ControlFn control=nullptr;
     for(auto& h:p->lstHooks) {
         if(h.eCallbackID==PLUGIN_HkIServerImpl_Update)update=reinterpret_cast<UpdateFn>(h.pFunc);
@@ -32,9 +34,10 @@ int main(int argc,char** argv) {
         if((int)h.eCallbackID==88)cashBefore=reinterpret_cast<CashFn>(h.pFunc);
         if((int)h.eCallbackID==154)damage=reinterpret_cast<DamageFn>(h.pFunc);
         if((int)h.eCallbackID==177)time=reinterpret_cast<TimeFn>(h.pFunc);
+        if((int)h.eCallbackID==43)login=reinterpret_cast<LoginFn>(h.pFunc);
         if((int)h.eCallbackID==189)control=reinterpret_cast<ControlFn>(h.pFunc);
     }
-    if(!update||!user||!launch||!cash||!death||!cashBefore||!damage||!time||!control)return 5;
+    if(!update||!user||!launch||!cash||!death||!cashBefore||!damage||!time||!control||!login)return 5;
     update();Sleep(160);update();
     launch(900,42);cash(-10,42);death(L"test death",77,42,43);
     if(user(42,L"/unhandled")||*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 6;
@@ -91,6 +94,28 @@ int main(int argc,char** argv) {
         fputs(version1,fp);fclose(fp);
         puts("PASS: new AppDomain activated, invalid reload rejected, old generation retained");
     }
+    if(!user(42,L"/rep")||!user(42,L"/rep*")||!user(42,L"/helpmenu fixture")||
+       !user(42,L"/rules")||!user(42,L"/start")||!user(42,L"/freelancer")||!user(42,L"/refresh"))return 27;
+    auto stock=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeSmokeStockPassed"));
+    if(!stock||!stock())return 28;
+    Sleep(1200);update();Sleep(1100);update();
+    // Verify an actual on-disk timestamp changed while unrelated content survived.
+    FILE* save=nullptr;char buffer[1024]={};
+    if(fopen_s(&save,"accounts\\fixture\\pilot.fl","rb")||!save)return 29;
+    fread(buffer,1,sizeof(buffer)-1,save);fclose(save);
+    if(strstr(buffer,"tstamp = 0,0")||!strstr(buffer,"name = CI Pilot")||!strstr(buffer,"money = 12345"))return 30;
+    wchar_t account[36]=L"fixture-account";
+    if(control(reinterpret_cast<void*>(2),L"tempban"))return 31;
+    if(user(42,L"/tempban CI Pilot 5"))return 32;
+    if(!control(reinterpret_cast<void*>(1),L"tempban"))return 33;
+    auto kicks=reinterpret_cast<unsigned (__cdecl*)()>(GetProcAddress(hook,"BridgeSmokeStockKicks"));
+    if(!kicks)return 34;
+    unsigned before=kicks();login(account,42);
+    if(kicks()!=before+1||*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL)return 35;
+    if(!control(reinterpret_cast<void*>(1),L"tempbans")||!control(reinterpret_cast<void*>(1),L"tempunban"))return 36;
+    before=kicks();login(account,42);
+    if(kicks()!=before||*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 37;
+    puts("PASS: four stock C# plugins, account login enforcement, local-only admin and offline save refresh");
     puts("PASS: CLR, source compiler, commands, 100 API operations, event and cancellation tests, timers, server-thread queue");
     return 0;
 }
