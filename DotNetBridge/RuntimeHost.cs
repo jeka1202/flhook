@@ -24,6 +24,7 @@ namespace FLHook.NET {
         public int Raw(uint id,uint count,uint mask,uint flags,ulong[] args){return Runner.DispatchRaw(id,count,mask,flags,args);}
         public string Admin(string cmd,string a,string b){return Runner.Admin(cmd,a,b);}
         public bool DenyLogin(uint client,string account){return Runner.DenyLogin(client,account);}
+        public bool DenyPurchase(uint client,uint baseId,uint goodId,int count){return Runner.DenyPurchase(client,baseId,goodId,count);}
         public uint[] Subscriptions(){return Runner.RawSubscriptions();}
         public string Status(){return Runner.Status();}
         public string PluginList(){return Runner.PluginList();}
@@ -44,6 +45,11 @@ namespace FLHook.NET {
         private delegate int StockLoginCallback(uint client,[MarshalAs(UnmanagedType.LPWStr)]string account);
         [DllImport("FLBridge.dll",EntryPoint="FLBridge_RegisterStock",ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
         private static extern int RegisterStock(StockAdminCallback admin,StockLoginCallback login);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int PurchaseCallback(uint client,uint baseId,uint goodId,int count);
+        [DllImport("FLBridge.dll",EntryPoint="FLBridge_RegisterPurchase",ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
+        private static extern int RegisterPurchase(PurchaseCallback callback);
+        private static readonly PurchaseCallback purchase=DispatchPurchase;
         private static readonly StockAdminCallback stockAdmin=DispatchAdmin;
         private static readonly StockLoginCallback stockLogin=DispatchLogin;
         [DllImport("FLBridge.dll",EntryPoint="FLBridge_Register",ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
@@ -73,7 +79,7 @@ namespace FLHook.NET {
         private static string PathAt(string name){return Path.Combine(Bootstrap.Root,name);}
         internal static int Initialize() {
             if(Marshal.SizeOf(typeof(RawPayload))!=80)throw new InvalidOperationException("raw ABI size mismatch");
-            if(Register(command)!=1||RegisterEvents(events)!=1||RegisterRaw(raw)!=1||RegisterStock(stockAdmin,stockLogin)!=1)throw new InvalidOperationException("Native registration failed");
+            if(Register(command)!=1||RegisterEvents(events)!=1||RegisterRaw(raw)!=1||RegisterStock(stockAdmin,stockLogin)!=1||RegisterPurchase(purchase)!=1)throw new InvalidOperationException("Native registration failed");
             autoReload=File.Exists(PathAt("AUTO_RELOAD.txt"));
             if(!Reload())return 1;
             return 0;
@@ -143,7 +149,7 @@ namespace FLHook.NET {
         private static void WriteStatus() {
             try {
                 string nl=Environment.NewLine;
-                string status=nl+"FLHook.NET v0.3.3 | Generation "+generation+" | Auto reload: "+(autoReload?"ON":"OFF")+nl+
+                string status=nl+"FLHook.NET v0.4.0 | Generation "+generation+" | Auto reload: "+(autoReload?"ON":"OFF")+nl+
                     (active==null?"No active generation"+nl:active.PluginList())+
                     "  Experimental hooks: "+(subscriptions.Length==0?"none":String.Join(",",Array.ConvertAll(subscriptions,x=>x.ToString())))+nl+
                     "  cscommands - list commands | csreload - reload plugins"+nl+nl;
@@ -199,6 +205,10 @@ namespace FLHook.NET {
                 ConsolePrint((reply.Length>2000?reply.Substring(0,2000):reply)+Environment.NewLine);
                 return 1;
             }catch(Exception e){Bootstrap.Log("Admin command failed: "+e);ConsolePrint("ERR plugin command failed\n");return 1;}
+        }
+        private static int DispatchPurchase(uint client,uint baseId,uint goodId,int count) {
+            try{return !closing&&!busy&&active!=null&&active.DenyPurchase(client,baseId,goodId,count)?1:0;}
+            catch(Exception e){Bootstrap.Log("Purchase policy failed: "+e.GetType().Name);return 0;}
         }
         private static int DispatchLogin(uint client,string account) {
             try{return !closing&&!busy&&active!=null&&active.DenyLogin(client,account)?1:0;}
