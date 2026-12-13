@@ -11,9 +11,13 @@ findstr /L /C:"?Get_PluginInfo@@YAPAUPLUGIN_INFO@@XZ" "%DIST%\native-exports.txt
 findstr /L /C:"FLBridge_Register" "%DIST%\native-exports.txt" >nul || exit /b 1
 findstr /L /C:"FLBridge_Reply" "%DIST%\native-exports.txt" >nul || exit /b 1
 dumpbin /headers "%DIST%\flhook_plugins\FLBridge.dll" | findstr /C:"14C machine (x86)" || exit /b 1
-"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs Extended.cs RawHooks.cs || exit /b 1
+"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs Extended.cs RawHooks.cs Stock.cs || exit /b 1
 "%CSC%" /nologo /target:library /platform:x86 /optimize+ /reference:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" /out:"%DIST%\FLHook.NET\FLHook.NET.dll" Core.cs RuntimeHost.cs || exit /b 1
 copy /Y Welcome.cs "%DIST%\FLHook.NET\Plugins\Welcome.cs" >nul || exit /b 1
+copy /Y StockPlugins\*.cs "%DIST%\FLHook.NET\Plugins\" >nul || exit /b 1
+mkdir "%DIST%\FLHook.NET\Defaults"
+copy /Y "..\Binaries\bin-conf\flhook_plugins\laz_help.cfg" "%DIST%\FLHook.NET\Defaults\laz_help.cfg" >nul || exit /b 1
+copy /Y STOCK_PLUGINS.md "%DIST%\STOCK_PLUGINS.md" >nul || exit /b 1
 copy /Y BUILD_PLUGINS.bat "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" >nul || exit /b 1
 copy /Y README.md "%DIST%\README.md" >nul || exit /b 1
 copy /Y API.md "%DIST%\API.md" >nul || exit /b 1
@@ -27,6 +31,26 @@ cl /nologo /LD /O2 /EHsc /MD SmokeHook.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\FLHo
 cl /nologo /LD /O2 /EHsc /MD SmokeEngine.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\server.dll" || exit /b 1
 cl /nologo /O2 /EHsc /MD Smoke.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\Smoke.exe" || exit /b 1
 xcopy /E /I /Y "%DIST%\FLHook.NET" "%SMOKE%\FLHook.NET" >nul || exit /b 1
+mkdir "%CD%\DATA" "%SMOKE%\accounts\fixture" "%SMOKE%\flhook_plugins"
+(
+echo [Group]
+echo nickname = ci_faction
+echo ids_name = 0
+) > "%CD%\DATA\initialworld.ini"
+(
+echo [Config]
+echo Enabled = yes
+echo [Commands]
+echo help = fixture, Fixture help, ^<TEXT^>Fixture help body^</TEXT^>
+echo help = rules, Rules, ^<TEXT^>Fixture rules^</TEXT^>
+echo help = start, Start, ^<TEXT^>Fixture start^</TEXT^>
+) > "%SMOKE%\flhook_plugins\laz_help.cfg"
+(
+echo [Player]
+echo name = CI Pilot
+echo tstamp = 0,0
+echo money = 12345
+) > "%SMOKE%\accounts\fixture\pilot.fl"
 copy /Y ApiSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ApiSmokePlugin.cs" >nul || exit /b 1
 copy /Y ExtendedSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ExtendedSmokePlugin.cs" >nul || exit /b 1
 copy /Y ReloadSmoke.cs "%SMOKE%\FLHook.NET\Plugins\ReloadSmoke.cs" >nul || exit /b 1
@@ -56,5 +80,7 @@ findstr /L /C:"Cache hit Welcome" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || ex
 findstr /L /C:"PROBE FAIL" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul && exit /b 1
 findstr /L /C:"PROBE PASS Ship archetype: 999" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"PROBE PASS Ship mass: 250.5" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
-echo CI smoke test passed (clean compilation, cached restart, corrected live object probe).
+findstr /L /C:"Successfully refreshed 1 characters for CI Pilot" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
+findstr /L /C:"Loaded 1 factions" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
+echo CI smoke test passed (including four stock plugins).
 exit /b 0
