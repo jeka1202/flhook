@@ -61,7 +61,7 @@ ResolveLoadout=57,
 FindObject=58,
 NextSystem=59,
 NextBase=60,
-FromGood=61}
+FromGood=61,IsCommodity=62,MarketPrice=63}
     internal static class Extended {
         [DllImport("FLBridge.dll",EntryPoint="FLBridge_Extended",CharSet=CharSet.Unicode,ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
         private static extern int Invoke(int op,uint id,uint other,int value,float x,float y,float z,string text,IntPtr output);
@@ -121,6 +121,10 @@ FromGood=61}
         public void EnableManeuver(int maneuver,bool enabled){Extended.Call(Ext.ShipEnableManeuver,Id,value:maneuver,other:enabled?1u:0u);}
         public void EnableAllManeuvers(){Extended.Call(Ext.ShipEnableAllManeuvers,Id);}
         public void LockManeuvers(bool locked){Extended.Call(Ext.ShipLockManeuvers,Id,value:locked?1:0);}
+    }
+    public static class Market {
+        public static bool IsCommodity(uint archetype){return Extended.Call(Ext.IsCommodity,archetype).A!=0;}
+        public static float Price(uint baseId,uint goodId){return Extended.Call(Ext.MarketPrice,baseId,other:goodId).X;}
     }
     public static class Archetypes {
         public static uint FromGood(uint goodId){return Extended.Call(Ext.FromGood,goodId).A;}
