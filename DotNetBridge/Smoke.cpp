@@ -64,6 +64,7 @@ int main(int argc,char** argv) {
     time(0.125);
     auto ext=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeSmokeExtendedPassed"));
     if(!user(42,L"/csexttest")||!ext||!ext())return 16;
+    if(!user(42,L"/csv03"))return 26;
     auto one=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeSmokeReloadOne"));
     auto two=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeSmokeReloadTwo"));
     typedef void (__cdecl *ResetFn)();
