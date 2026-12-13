@@ -1,14 +1,19 @@
 // Fake server.dll confined to smoke/ (never part of distribution).
 #include <windows.h>
+#include <cstring>
 class Vector {public:float x,y,z;};
 class Matrix {public:float data[3][3];};
 static float fraction=0.5f;
+static unsigned fixtureBase=12,fixtureSystem=77;
+static bool fixtureCommodity=false;
+extern "C" __declspec(dllexport) void __cdecl BridgeFixtureLocation(unsigned base,unsigned system){fixtureBase=base;fixtureSystem=system;}
+extern "C" __declspec(dllexport) void __cdecl BridgeFixtureCommodity(bool enabled){fixtureCommodity=enabled;}
 static Vector location={1,2,3};
 static int rank=5,kills=7,successes=8,failures=1;
 namespace pub {
 namespace Player {
-    __declspec(dllexport) int GetBase(const unsigned& id,unsigned& out){out=12;return id==42?0:3;}
-    __declspec(dllexport) int GetSystem(const unsigned& id,unsigned& out){out=77;return id==42?0:3;}
+    __declspec(dllexport) int GetBase(const unsigned& id,unsigned& out){out=fixtureBase;return id==42?0:3;}
+    __declspec(dllexport) int GetSystem(const unsigned& id,unsigned& out){out=fixtureSystem;return id==42?0:3;}
     __declspec(dllexport) int GetShip(const unsigned& id,unsigned& out){out=900;return id==42?0:3;}
     __declspec(dllexport) int GetRemainingHoldSize(const unsigned& id,float& out){out=50;return id==42?0:3;}
 }
@@ -84,7 +89,13 @@ namespace System {
     __declspec(dllexport) int Find(const unsigned& id,const char*,unsigned& out){out=901;return id==77?0:3;}
 }
 #define LOOKUP(name,v) __declspec(dllexport) int name(unsigned& out,const char* nick){if(!nick||!*nick)return 3;out=v;return 0;}
-    LOOKUP(GetSystemID,77) LOOKUP(GetBaseID,12) LOOKUP(GetShipID,999) LOOKUP(GetEquipmentID,888) LOOKUP(GetGoodID,555) LOOKUP(GetLoadoutID,666)
+    LOOKUP(GetShipID,999) LOOKUP(GetEquipmentID,888) LOOKUP(GetLoadoutID,666)
+    __declspec(dllexport) int GetSystemID(unsigned& out,const char* nick){out=!strcmp(nick,"li06")?78:!strcmp(nick,"iw09")?79:77;return 0;}
+    __declspec(dllexport) int GetBaseID(unsigned& out,const char* nick){out=!strcmp(nick,"li06_05_base")?13:12;return 0;}
+    __declspec(dllexport) int GetGoodID(unsigned& out,const char* nick){out=!strcmp(nick,"fixture_allowed")?556:555;return 0;}
+    __declspec(dllexport) int IsCommodity(const unsigned&,bool& out){out=fixtureCommodity;return 0;}
+    namespace Market {__declspec(dllexport) int GetPrice(unsigned base,unsigned good,float& out){out=25.0f;return base&&good?0:-2;}}
+
 #undef LOOKUP
     __declspec(dllexport) unsigned GetNicknameId(const char*){return 123;}
     __declspec(dllexport) bool NextBaseID(unsigned& id){if(!id){id=12;return true;}return false;}
