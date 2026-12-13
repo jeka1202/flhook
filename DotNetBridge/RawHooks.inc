@@ -435,8 +435,42 @@ static void __stdcall Raw64(const void* p0,unsigned p1) {
     }
     
 }
+// Original SGFGoodBuyInfo: base, reserved, good ID, signed count; no pointers.
+struct PurchaseInfo {unsigned base,reserved,good;int count;};
+static_assert(sizeof(PurchaseInfo)==16,"purchase ABI");
+typedef int (__stdcall *PurchaseCallback)(unsigned,unsigned,unsigned,int);
+static PurchaseCallback purchaseCallback=nullptr;
+struct DeniedPurchase {unsigned good,arch;ULONGLONG expires;};
+static DeniedPurchase deniedPurchases[250]={};
+static void ResetPurchase(unsigned client){if(client>0&&client<250)deniedPurchases[client]={};}
+static DeniedPurchase* PendingPurchase(unsigned client){
+    if(client<1||client>249)return nullptr;
+    auto& entry=deniedPurchases[client];
+    if(!entry.good||GetTickCount64()>entry.expires){entry={};return nullptr;}
+    return &entry;
+}
+extern "C" int __stdcall FLBridge_RegisterPurchase(PurchaseCallback cb){
+    if(state!=1||GetCurrentThreadId()!=gameThread||purchaseCallback||!cb)return 0;
+    purchaseCallback=cb;return 1;
+}
+static bool DenyPurchase(const void* ptr,unsigned client){
+    if(state!=2||!engineVerified||!purchaseCallback||!ptr||client<1||client>249||GetCurrentThreadId()!=gameThread||inEvent||inCommand||rawBusy)return false;
+    ResetPurchase(client);
+    PurchaseInfo p={};memcpy(&p,ptr,sizeof(p));
+    if(!p.good||!p.base||p.count<=0)return false;
+    bool blocked=false;
+    inEvent=true;
+    try{blocked=purchaseCallback(client,p.base,p.good,p.count)==1;}catch(...){Log("Purchase policy exception");}
+    inEvent=false;
+    if(!blocked)return false;
+    unsigned arch=0;
+    try{if(Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetArchetypeID@SpaceObj@pub@@YAHABIAAI@Z")(p.good,arch))arch=0;}catch(...){arch=0;}
+    deniedPurchases[client]={p.good,arch,GetTickCount64()+5000};
+    return true;
+}
 static void __stdcall Raw66(const void* p0,unsigned p1) {
     returncode=DEFAULT_RETURNCODE;
+    if(DenyPurchase(p0,p1)){returncode=SKIPPLUGINS_NOFUNCTIONCALL;return;}
     if(RawInterested(66)) {
         RawPayload p={66,2,2,1,{0,(uint64_t)p1}};
         if(DispatchRaw(p) && true)returncode=SKIPPLUGINS_NOFUNCTIONCALL;
@@ -581,6 +615,10 @@ static void __stdcall Raw85(unsigned p0,unsigned p1,bool p2,unsigned p3) {
 }
 static void __stdcall Raw86(unsigned p0,const void* p1,int p2,float p3,bool p4,unsigned p5) {
     returncode=DEFAULT_RETURNCODE;
+    if(GetCurrentThreadId()==gameThread&&state==2&&!inEvent&&!inCommand)if(auto* pending=PendingPurchase(p5)){
+        if(p0==pending->good||p0==pending->arch){returncode=SKIPPLUGINS_NOFUNCTIONCALL;return;}
+        ResetPurchase(p5);
+    }
     if(RawInterested(86)) {
         RawPayload p={86,6,61,1,{(uint64_t)p0,0,(uint64_t)(int64_t)p2,RawBits(p3),(uint64_t)p4,(uint64_t)p5}};
         if(DispatchRaw(p) && true)returncode=SKIPPLUGINS_NOFUNCTIONCALL;
@@ -589,6 +627,10 @@ static void __stdcall Raw86(unsigned p0,const void* p1,int p2,float p3,bool p4,u
 }
 static void __stdcall Raw88(int p0,unsigned p1) {
     returncode=DEFAULT_RETURNCODE;
+    if(GetCurrentThreadId()==gameThread&&state==2&&!inEvent&&!inCommand&&PendingPurchase(p1)){
+        ResetPurchase(p1);
+        if(p0<=0){returncode=SKIPPLUGINS_NOFUNCTIONCALL;return;}
+    }
     if(RawInterested(88)) {
         RawPayload p={88,2,3,1,{(uint64_t)(int64_t)p0,(uint64_t)p1}};
         if(DispatchRaw(p) && true)returncode=SKIPPLUGINS_NOFUNCTIONCALL;
@@ -1366,12 +1408,15 @@ static void __cdecl Raw192(int p0,const void* p1) {
 static void AddRawHooks(PLUGIN_INFO* p) {
     // Numeric IDs, one per line; missing file = none. Only registered wrappers are usable.
     std::wstring path=Directory(moduleHandle)+L"..\\FLHook.NET\\HOOKS.txt";
-    FILE* f=nullptr;if(_wfopen_s(&f,path.c_str(),L"rt")||!f)return;
-    char line[128];while(fgets(line,sizeof(line),f)){
-        char* end=nullptr;long id=strtol(line,&end,10);
-        if(end!=line&&id>=0&&id<193&&id!=43)rawEnabled[id]=true;
+    // Bounded purchase policy hooks are part of the normal bridge.
+    rawEnabled[66]=rawEnabled[86]=rawEnabled[88]=true;
+    FILE* f=nullptr;if(!_wfopen_s(&f,path.c_str(),L"rt")&&f){
+        char line[128];while(fgets(line,sizeof(line),f)){
+            char* end=nullptr;long id=strtol(line,&end,10);
+            if(end!=line&&id>=0&&id<193&&id!=43)rawEnabled[id]=true;
+        }
+        fclose(f);
     }
-    fclose(f);
     const bool* enabled=rawEnabled;
     if(enabled[1])p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&Raw1,(PLUGIN_CALLBACKS)1,0));
     if(enabled[2])p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&Raw2,(PLUGIN_CALLBACKS)2,0));
