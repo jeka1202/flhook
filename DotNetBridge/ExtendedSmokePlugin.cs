@@ -23,6 +23,7 @@ public sealed class ExtendedSmokePlugin:Plugin {
         s.SetInvincible(true,true);s.RequestDock(901);s.ForceTarget(901);s.RemoveForcedTarget(901);s.EnableManeuver(1,true);s.EnableAllManeuvers();s.LockManeuvers(false);
         bool protectedPlayer=false;try{s.Destroy();}catch(GameApiException e){protectedPlayer=e.Code==-3;}
         Check(protectedPlayer,"reject player destruction");new Ship(901).Destroy();
+        Check(Archetypes.FromGood(555)==999&&new Ship(901).ArchetypeId==1001,"good-to-archetype conversion");
         Check(Archetypes.FullHealth(999)==1000&&Archetypes.CargoHoldSize(999)==50&&Archetypes.MaxHitPoints(999)==1000&&Archetypes.ShipNameIds(999)==321,"archetypes");
         Check(Universe.NavMapScale(77)==0.5f&&Universe.SystemNameIds(77)==1234,"system metadata");
         Check(Universe.ResolveNickname("x")==123&&Universe.ResolveSystem("li01")==77&&Universe.ResolveBase("x")==12&&Universe.ResolveShip("x")==999&&Universe.ResolveEquipment("x")==888&&Universe.ResolveGood("x")==555&&Universe.ResolveLoadout("x")==666,"lookups");
