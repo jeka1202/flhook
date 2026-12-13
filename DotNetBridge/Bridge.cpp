@@ -1,0 +1,129 @@
+#include "Abi.h"
+#include <metahost.h>
+#include <wincrypt.h>
+#include <cwchar>
+#include <cstring>
+#pragma comment(lib,"mscoree.lib")
+#pragma comment(lib,"advapi32.lib")
+typedef int (__stdcall *CommandCallback)(unsigned int,const wchar_t*);
+typedef void (__cdecl *PrintFn)(unsigned int,std::wstring,...);
+static HMODULE moduleHandle;
+static DWORD gameThread=0;
+static LONG state=0; // 0 not started, 1 initializing, 2 ready, -1 failed
+static CommandCallback callback=nullptr;
+static PrintFn printFn=nullptr;
+static PLUGIN_RETURNCODE returncode=DEFAULT_RETURNCODE;
+static bool inCommand=false;
+static unsigned int activeClient=0;
+BOOL WINAPI DllMain(HINSTANCE h,DWORD reason,LPVOID) {
+    if(reason==DLL_PROCESS_ATTACH) { moduleHandle=h; DisableThreadLibraryCalls(h); }
+    return TRUE;
+}
+static std::wstring Directory(HMODULE h) {
+    wchar_t path[32768]; DWORD n=GetModuleFileNameW(h,path,32768);
+    if(!n || n>=32768) return L"";
+    std::wstring s(path,n); size_t p=s.find_last_of(L"\\/");
+    return p==std::wstring::npos?L"":s.substr(0,p+1);
+}
+static void Log(const char* text) {
+    OutputDebugStringA(text);
+    std::wstring path=Directory(moduleHandle)+L"FLBridge.log";
+    HANDLE f=CreateFileW(path.c_str(),FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE,
+        nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(f!=INVALID_HANDLE_VALUE) {
+        DWORD written; WriteFile(f,text,(DWORD)strlen(text),&written,nullptr);
+        WriteFile(f,"\r\n",2,&written,nullptr); CloseHandle(f);
+    }
+}
+static bool SupportedHook(HMODULE hook) {
+    if(!hook) return false;
+#ifdef BRIDGE_SMOKE_TEST
+    // This binary is confined to CI's smoke directory; never distributed.
+    return GetProcAddress(hook,"BridgeSmokeMarker")!=nullptr;
+#else
+    const char* expected="7167eb81c20d90ce5e81d5eeec3c90af4e229cab7a77b19b1c16fe71317143ac";
+    wchar_t path[32768]; DWORD n=GetModuleFileNameW(hook,path,32768);
+    if(!n || n>=32768) return false;
+    HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,
+        OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(f==INVALID_HANDLE_VALUE) return false;
+    HCRYPTPROV prov=0; HCRYPTHASH hash=0; bool ok=false;
+    if(CryptAcquireContextW(&prov,nullptr,nullptr,PROV_RSA_AES,CRYPT_VERIFYCONTEXT) &&
+       CryptCreateHash(prov,CALG_SHA_256,0,0,&hash)) {
+        BYTE buffer[8192]; DWORD got; bool readOk=true;
+        for(;;) {
+            if(!ReadFile(f,buffer,sizeof(buffer),&got,nullptr)) {readOk=false;break;}
+            if(!got) break;
+            if(!CryptHashData(hash,buffer,got,0)) {readOk=false;break;}
+        }
+        BYTE digest[32]; DWORD len=sizeof(digest);
+        if(readOk && CryptGetHashParam(hash,HP_HASHVAL,digest,&len,0) && len==32) {
+            char hex[65]; const char* digits="0123456789abcdef";
+            for(int i=0;i<32;i++) {hex[i*2]=digits[digest[i]>>4];hex[i*2+1]=digits[digest[i]&15];}
+            hex[64]=0; ok=strcmp(hex,expected)==0;
+        }
+    }
+    if(hash) CryptDestroyHash(hash); if(prov) CryptReleaseContext(prov,0); CloseHandle(f);
+    return ok;
+#endif
+}
+extern "C" int __stdcall FLBridge_Register(CommandCallback fn) {
+    if(state!=1 || GetCurrentThreadId()!=gameThread || callback || !fn) return 0;
+    callback=fn; return 1;
+}
+extern "C" int __stdcall FLBridge_Reply(unsigned int client,const wchar_t* text) {
+    if(state!=2 || !inCommand || client!=activeClient || gameThread!=GetCurrentThreadId() || !printFn || !text) return 0;
+    if(wcsnlen_s(text,1025)>1024) return 0;
+    try { printFn(client,std::wstring(L"%ls"),text); return 1; }
+    catch(...) {Log("Reply failed");return 0;}
+}
+static bool StartClr() {
+    ICLRMetaHost* meta=nullptr; ICLRRuntimeInfo* info=nullptr; ICLRRuntimeHost* host=nullptr;
+    HRESULT hr=CLRCreateInstance(CLSID_CLRMetaHost,IID_ICLRMetaHost,(void**)&meta);
+    if(SUCCEEDED(hr)) hr=meta->GetRuntime(L"v4.0.30319",IID_ICLRRuntimeInfo,(void**)&info);
+    BOOL loadable=FALSE;
+    if(SUCCEEDED(hr)) hr=info->IsLoadable(&loadable);
+    if(SUCCEEDED(hr) && !loadable) hr=E_FAIL;
+    if(SUCCEEDED(hr)) hr=info->GetInterface(CLSID_CLRRuntimeHost,IID_ICLRRuntimeHost,(void**)&host);
+    if(SUCCEEDED(hr)) hr=host->Start();
+    std::wstring root=Directory(moduleHandle)+L"..\\FLHook.NET\\";
+    std::wstring assembly=root+L"FLHook.NET.dll";
+    DWORD result=1;
+    if(SUCCEEDED(hr)) hr=host->ExecuteInDefaultAppDomain(assembly.c_str(),
+        L"FLHook.NET.Bootstrap",L"Initialize",root.c_str(),&result);
+    if(host) host->Release(); if(info) info->Release(); if(meta) meta->Release();
+    if(FAILED(hr)||result!=0||!callback) {callback=nullptr;Log("CLR initialization failed; see managed log");return false;}
+    Log("CLR initialized; C# command dispatcher ready");return true;
+}
+static int __stdcall OnUpdate() {
+    returncode=DEFAULT_RETURNCODE;
+    if(InterlockedCompareExchange(&state,1,0)==0) {
+        gameThread=GetCurrentThreadId();
+        bool ok=false; try {ok=StartClr();} catch(...) {Log("CLR initialization exception");}
+        InterlockedExchange(&state,ok?2:-1);
+    }
+    return 0;
+}
+static bool __cdecl OnUserCommand(unsigned int client,const std::wstring& command) {
+    returncode=DEFAULT_RETURNCODE;
+    if(state!=2 || !callback || inCommand || GetCurrentThreadId()!=gameThread ||
+       command.size()>4096 || command.empty() || command[0]!=L'/') return false;
+    int handled=0; inCommand=true; activeClient=client;
+    try {handled=callback(client,command.c_str());} catch(...) {Log("Managed command failed");}
+    inCommand=false; activeClient=0;
+    if(handled) {returncode=SKIPPLUGINS_NOFUNCTIONCALL;return true;}
+    return false;
+}
+__declspec(dllexport) PLUGIN_INFO* Get_PluginInfo() {
+    HMODULE hook=GetModuleHandleW(L"FLHook.dll");
+    if(!SupportedHook(hook)) {Log("Unsupported FLHook SHA256; bridge refused to load");return nullptr;}
+    printFn=reinterpret_cast<PrintFn>(GetProcAddress(hook,BRIDGE_PRINT_EXPORT));
+    if(!printFn) {Log("PrintUserCmdText export missing");return nullptr;}
+    PLUGIN_INFO* p=new PLUGIN_INFO();
+    p->sName="FLHook.NET Bridge v0.1";p->sShortName="dotnet";
+    p->bMayPause=false;p->bMayUnload=false;p->ePluginReturnCode=&returncode;
+    p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUpdate,PLUGIN_HkIServerImpl_Update,0));
+    p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUserCommand,PLUGIN_UserCmd_Process,0));
+    return p;
+}
+__declspec(dllexport) PLUGIN_RETURNCODE Get_PluginReturnCode(){return returncode;}
