@@ -1,4 +1,5 @@
 #include "Abi.h"
+#include "GameApi.h"
 #include <metahost.h>
 #include <wincrypt.h>
 #include <cwchar>
@@ -36,13 +37,8 @@ static void Log(const char* text) {
         WriteFile(f,"\r\n",2,&written,nullptr); CloseHandle(f);
     }
 }
-static bool SupportedHook(HMODULE hook) {
+static bool HashMatches(HMODULE hook,const char* expected) {
     if(!hook) return false;
-#ifdef BRIDGE_SMOKE_TEST
-    // This binary is confined to CI's smoke directory; never distributed.
-    return GetProcAddress(hook,"BridgeSmokeMarker")!=nullptr;
-#else
-    const char* expected="7167eb81c20d90ce5e81d5eeec3c90af4e229cab7a77b19b1c16fe71317143ac";
     wchar_t path[32768]; DWORD n=GetModuleFileNameW(hook,path,32768);
     if(!n || n>=32768) return false;
     HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,
@@ -66,8 +62,16 @@ static bool SupportedHook(HMODULE hook) {
     }
     if(hash) CryptDestroyHash(hash); if(prov) CryptReleaseContext(prov,0); CloseHandle(f);
     return ok;
+}
+static bool SupportedHook(HMODULE hook) {
+#ifdef BRIDGE_SMOKE_TEST
+    return hook && GetProcAddress(hook,"BridgeSmokeMarker")!=nullptr;
+#else
+    return HashMatches(hook,"7167eb81c20d90ce5e81d5eeec3c90af4e229cab7a77b19b1c16fe71317143ac");
 #endif
 }
+#include "GameApi.inc"
+#include "Events.inc"
 extern "C" int __stdcall FLBridge_Register(CommandCallback fn) {
     if(state!=1 || GetCurrentThreadId()!=gameThread || callback || !fn) return 0;
     callback=fn; return 1;
@@ -111,6 +115,7 @@ static int __stdcall OnUpdate() {
         bool ok=false; try {ok=StartClr();} catch(...) {Log("CLR initialization exception");}
         InterlockedExchange(&state,ok?2:-1);
     }
+    TickEvents();
     return 0;
 }
 static bool __cdecl OnUserCommand(unsigned int client,const std::wstring& command) {
@@ -126,13 +131,17 @@ static bool __cdecl OnUserCommand(unsigned int client,const std::wstring& comman
 __declspec(dllexport) PLUGIN_INFO* Get_PluginInfo() {
     HMODULE hook=GetModuleHandleW(L"FLHook.dll");
     if(!SupportedHook(hook)) {Log("Unsupported FLHook SHA256; bridge refused to load");return nullptr;}
+    hookModule=hook;
+    engineVerified=HashMatches(GetModuleHandleW(L"server.dll"),"e24d42c5c722dbf03a3af08ccf6da7902c62d69249f07c4e85d4bc327b66a338");
+    Log(engineVerified?"Extended server.dll API enabled":"Extended server.dll API unavailable (unverified engine)");
     printFn=reinterpret_cast<PrintFn>(GetProcAddress(hook,BRIDGE_PRINT_EXPORT));
     if(!printFn) {Log("PrintUserCmdText export missing");return nullptr;}
     PLUGIN_INFO* p=new PLUGIN_INFO();
-    p->sName="FLHook.NET Bridge v0.1";p->sShortName="dotnet";
+    p->sName="FLHook.NET Bridge v0.2";p->sShortName="dotnet";
     p->bMayPause=false;p->bMayUnload=false;p->ePluginReturnCode=&returncode;
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUpdate,PLUGIN_HkIServerImpl_Update,0));
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUserCommand,PLUGIN_UserCmd_Process,0));
+    AddEventHooks(p);
     return p;
 }
 __declspec(dllexport) PLUGIN_RETURNCODE Get_PluginReturnCode(){return returncode;}
