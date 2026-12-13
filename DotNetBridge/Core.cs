@@ -19,7 +19,7 @@ namespace FLHook.NET {
             catch(Exception e){Log(e.ToString());return 1;}
         }
         internal static void Setup(string directory) {
-            Root=Path.GetFullPath(directory);Log("Bootstrap v0.3.2 entered: "+Root);
+            Root=Path.GetFullPath(directory);Log("Bootstrap v0.3.3 entered: "+Root);
             if(IntPtr.Size!=4)throw new InvalidOperationException("x86 required");
             AppDomain.CurrentDomain.AssemblyResolve+=ResolveSdk;
             Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));
@@ -187,6 +187,46 @@ namespace FLHook.NET {
             var names=new List<string>(commands.Keys);names.Sort(StringComparer.OrdinalIgnoreCase);
             var types=new List<string>();foreach(var p in plugins)types.Add(p.GetType().FullName);
             return plugins.Count+" plugin(s), "+commands.Count+" command(s), "+timers.Count+" timer(s); plugins: "+String.Join(", ",types.ToArray())+"; commands: "+String.Join(", ",names.ToArray());
+        }
+        private static List<Plugin> SortedPlugins() {
+            var list=new List<Plugin>(activated);
+            list.Sort((a,b)=>StringComparer.OrdinalIgnoreCase.Compare(a.GetType().FullName,b.GetType().FullName));
+            return list;
+        }
+        private static List<string> PluginCommands(Plugin plugin) {
+            var names=new List<string>();
+            foreach(var item in commands)if(Object.ReferenceEquals(item.Value.Plugin,plugin))names.Add(item.Key);
+            names.Sort(StringComparer.OrdinalIgnoreCase);
+            return names;
+        }
+        internal static string PluginList() {
+            var b=new StringBuilder();
+            b.AppendLine("  #  Plugin                          Chat cmds  Timers  Status");
+            b.AppendLine("--------------------------------------------------------------");
+            int n=0;
+            foreach(Plugin plugin in SortedPlugins()) {
+                string name=plugin.GetType().FullName;
+                int count=PluginCommands(plugin).Count,timerCount=0;
+                foreach(var t in timers)if(Object.ReferenceEquals(t.Handler.Plugin,plugin))timerCount++;
+                b.AppendLine(String.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "{0,3}  {1,-30}  {2,9}  {3,6}  {4}",++n,name.Length>30?name.Substring(0,30):name,count,timerCount,"OK"));
+                for(int i=30;i<name.Length;i+=30)b.AppendLine("     "+name.Substring(i,Math.Min(30,name.Length-i)));
+            }
+            b.AppendLine("--------------------------------------------------------------");
+            b.AppendLine("  Total: "+activated.Count+" plugin(s), "+commands.Count+" chat command(s), "+timers.Count+" timer(s)");
+            return b.ToString();
+        }
+        internal static string CommandList() {
+            var b=new StringBuilder();
+            b.AppendLine("Registered C# chat commands:");
+            foreach(Plugin plugin in SortedPlugins()) {
+                var names=PluginCommands(plugin);
+                if(names.Count==0)continue;
+                b.AppendLine("  "+plugin.GetType().FullName+":");
+                foreach(string name in names)b.AppendLine("    /"+name);
+            }
+            b.AppendLine("  Total: "+commands.Count+" registered chat command(s)");
+            return b.ToString();
         }
         internal static string Admin(string cmd,string a,string b) {
             if(stopped)return null;
