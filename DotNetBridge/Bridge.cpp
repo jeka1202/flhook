@@ -74,6 +74,7 @@ static bool SupportedHook(HMODULE hook) {
 static void ResetPurchase(unsigned client);
 #include "Events.inc"
 #include "Extended.inc"
+#include "Industry.inc"
 #include "RawHooks.inc"
 #include "Stock.inc"
 #include "Control.inc"
@@ -178,10 +179,11 @@ __declspec(dllexport) PLUGIN_INFO* Get_PluginInfo() {
     engineVerified=HashMatches(GetModuleHandleW(L"server.dll"),"e24d42c5c722dbf03a3af08ccf6da7902c62d69249f07c4e85d4bc327b66a338");
 #endif
     Log(engineVerified?"Extended server.dll API enabled":"Extended server.dll API unavailable (unverified engine)");
+    InitCommon();
     printFn=reinterpret_cast<PrintFn>(GetProcAddress(hook,BRIDGE_PRINT_EXPORT));
     if(!printFn) {Log("PrintUserCmdText export missing");return nullptr;}
     PLUGIN_INFO* p=new PLUGIN_INFO();
-    p->sName="FLHook.NET Bridge v0.4.0";p->sShortName="dotnet";
+    p->sName="FLHook.NET Bridge v0.4.1";p->sShortName="dotnet";
     p->bMayPause=false;p->bMayUnload=false;p->ePluginReturnCode=&returncode;
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUpdate,PLUGIN_HkIServerImpl_Update,0));
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUserCommand,PLUGIN_UserCmd_Process,0));
