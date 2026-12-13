@@ -60,7 +60,8 @@ ResolveGood=56,
 ResolveLoadout=57,
 FindObject=58,
 NextSystem=59,
-NextBase=60}
+NextBase=60,
+FromGood=61}
     internal static class Extended {
         [DllImport("FLBridge.dll",EntryPoint="FLBridge_Extended",CharSet=CharSet.Unicode,ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
         private static extern int Invoke(int op,uint id,uint other,int value,float x,float y,float z,string text,IntPtr output);
@@ -122,6 +123,7 @@ NextBase=60}
         public void LockManeuvers(bool locked){Extended.Call(Ext.ShipLockManeuvers,Id,value:locked?1:0);}
     }
     public static class Archetypes {
+        public static uint FromGood(uint goodId){return Extended.Call(Ext.FromGood,goodId).A;}
         public static uint FullHealth(uint id){return Extended.Call(Ext.ArchetypesFullHealth,id).A;}
         public static uint CargoHoldSize(uint id){return Extended.Call(Ext.ArchetypesCargoHoldSize,id).A;}
         public static int MaxHitPoints(uint id){return Extended.Call(Ext.ArchetypesMaxHitPoints,id).Number;}
