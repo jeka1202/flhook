@@ -11,3 +11,5 @@ EXPORTS
     FLBridge_ConsolePrint=_FLBridge_ConsolePrint@4
     FLBridge_RegisterStock=_FLBridge_RegisterStock@8
     FLBridge_StockAccount=_FLBridge_StockAccount@20
+
+    FLBridge_RegisterPurchase=_FLBridge_RegisterPurchase@4
