@@ -179,7 +179,7 @@ __declspec(dllexport) PLUGIN_INFO* Get_PluginInfo() {
     printFn=reinterpret_cast<PrintFn>(GetProcAddress(hook,BRIDGE_PRINT_EXPORT));
     if(!printFn) {Log("PrintUserCmdText export missing");return nullptr;}
     PLUGIN_INFO* p=new PLUGIN_INFO();
-    p->sName="FLHook.NET Bridge v0.3";p->sShortName="dotnet";
+    p->sName="FLHook.NET Bridge v0.3.1";p->sShortName="dotnet";
     p->bMayPause=false;p->bMayUnload=false;p->ePluginReturnCode=&returncode;
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUpdate,PLUGIN_HkIServerImpl_Update,0));
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUserCommand,PLUGIN_UserCmd_Process,0));
