@@ -14,7 +14,7 @@ __declspec(dllexport) void PrintUserCmdText(unsigned client,std::wstring format,
 }
 static bool Valid(unsigned id){return id==42;}
 static int PlayerInfo(WS name,HookPlayerInfo& p,bool) {
-    if(name!=L"id 42")return 3;p={};p.id=42;p.name=L"CI Pilot";p.base=L"li01_01_base";p.system=L"li01";p.systemId=77;p.ship=900;return 0;
+    if(name!=L"id 42")return 3;p={};p.id=42;p.name=L"CI Pilot";p.base=L"li01_01_base";p.system=L"li01";p.systemId=77;p.ship=900;p.internalExtra=L"fixture extra string at offset 0xc8";return 0;
 }
 static std::list<HookPlayerInfo> Players(){HookPlayerInfo p={};PlayerInfo(L"id 42",p,false);return {p};}
 static int Cash(WS name,int& n){if(name!=L"id 42")return 3;n=cash;return 0;}
