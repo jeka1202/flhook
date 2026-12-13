@@ -19,7 +19,7 @@ namespace FLHook.NET {
             catch(Exception e){Log(e.ToString());return 1;}
         }
         internal static void Setup(string directory) {
-            Root=Path.GetFullPath(directory);Log("Bootstrap v0.3.1 entered: "+Root);
+            Root=Path.GetFullPath(directory);Log("Bootstrap v0.3.2 entered: "+Root);
             if(IntPtr.Size!=4)throw new InvalidOperationException("x86 required");
             AppDomain.CurrentDomain.AssemblyResolve+=ResolveSdk;
             Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));
@@ -187,6 +187,22 @@ namespace FLHook.NET {
             var names=new List<string>(commands.Keys);names.Sort(StringComparer.OrdinalIgnoreCase);
             var types=new List<string>();foreach(var p in plugins)types.Add(p.GetType().FullName);
             return plugins.Count+" plugin(s), "+commands.Count+" command(s), "+timers.Count+" timer(s); plugins: "+String.Join(", ",types.ToArray())+"; commands: "+String.Join(", ",names.ToArray());
+        }
+        internal static string Admin(string cmd,string a,string b) {
+            if(stopped)return null;
+            foreach(Plugin p in plugins) {
+                try{string reply=p.OnAdminCommand(cmd,a,b);if(reply!=null)return reply;}
+                catch(Exception e){Bootstrap.Log("Admin plugin "+p.GetType().Name+": "+e.GetType().Name);return "ERR plugin command failed";}
+            }
+            return null;
+        }
+        internal static bool DenyLogin(uint client,string account) {
+            if(stopped||String.IsNullOrEmpty(account))return false;
+            foreach(Plugin p in plugins) {
+                try{if(p.OnAccountLogin(client,account))return true;}
+                catch(Exception e){Bootstrap.Log("Login policy "+p.GetType().Name+": "+e.GetType().Name);}
+            }
+            return false;
         }
         internal static uint[] RawSubscriptions() {
             var ids=new List<uint>();foreach(HookId id in rawHandlers.Keys)ids.Add((uint)id);return ids.ToArray();
