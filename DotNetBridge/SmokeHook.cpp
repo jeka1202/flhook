@@ -3,6 +3,10 @@
 #include <cstdarg>
 static bool extPassed=false, reloadOne=false,reloadTwo=false,apiPassed=false,replied=false, banned=false,reserved=false,npcDisabled=false;
 static unsigned playerCount=1,serverLoad=17;
+static bool stockRep=false,stockHelp=false,stockIFF=false,stockRefresh=false,stockOffline=false;
+static unsigned stockKicks=0;
+static int fakeAccount=1;
+static std::string acctRoot="accounts\\\\";
 static int cash=123456,cargoCount=8;
 static float rep=0.25f;
 typedef const std::wstring& WS;
@@ -13,6 +17,10 @@ __declspec(dllexport) void PrintUserCmdText(unsigned client,std::wstring format,
     extPassed=extPassed||(value&&wcscmp(value,L"Extended tests passed")==0);
     reloadOne=reloadOne||(value&&wcscmp(value,L"reload v1")==0);
     reloadTwo=reloadTwo||(value&&wcscmp(value,L"reload v2")==0);
+    stockRep=stockRep||(value&&wcsstr(value,L"Faction: ci_faction"));
+    stockHelp=stockHelp||(value&&wcsstr(value,L"Fixture help body"));
+    stockIFF=stockIFF||(value&&wcsstr(value,L"Freelancer IFF granted"));
+    stockRefresh=stockRefresh||(value&&wcsstr(value,L"Refreshing all characters"));
     apiPassed=apiPassed||(client==42&&format==L"%ls"&&value&&wcscmp(value,L"API tests passed")==0);
 }
 static bool Valid(unsigned id){return id==42;}
@@ -24,6 +32,12 @@ static int Cash(WS name,int& n){if(name!=L"id 42")return 3;n=cash;return 0;}
 static int AddCash(WS name,int n){if(name!=L"id 42")return 3;cash+=n;return 0;}
 static int Send(unsigned id,WS){return id==42?0:3;}
 static int One(WS){return 0;}
+static int Kick(WS){stockKicks++;return 0;}
+static int KickReason(WS,WS){stockOffline=true;stockKicks++;return 0;}
+static void* Account(WS name){return name==L"CI Pilot"?&fakeAccount:nullptr;}
+static std::wstring AccountId(void*){return L"fixture-account";}
+static unsigned Online(void*){return stockOffline?0xffffffff:42;}
+static int AccountDir(void*,std::wstring& dir){dir=L"fixture";return 0;}
 static int Two(WS,WS){return 0;}
 static std::wstring System(unsigned){return L"li01";}
 static std::wstring Base(unsigned){return L"li01_01_base";}
@@ -50,15 +64,18 @@ extern "C" __declspec(dllexport) int __cdecl BridgeSmokeExtendedPassed(){return 
 extern "C" __declspec(dllexport) int __cdecl BridgeSmokeReloadOne(){return reloadOne?1:0;}
 extern "C" __declspec(dllexport) int __cdecl BridgeSmokeReloadTwo(){return reloadTwo?1:0;}
 extern "C" __declspec(dllexport) void __cdecl BridgeSmokeResetReload(){reloadOne=reloadTwo=false;}
+extern "C" __declspec(dllexport) int __cdecl BridgeSmokeStockPassed(){return stockRep&&stockHelp&&stockIFF&&stockRefresh;}
+extern "C" __declspec(dllexport) unsigned __cdecl BridgeSmokeStockKicks(){return stockKicks;}
 extern "C" __declspec(dllexport) FARPROC __cdecl BridgeSmokeResolve(unsigned ordinal) {
 #define F(n,f) case n:return reinterpret_cast<FARPROC>(&f)
     switch(ordinal) {
       F(86,Valid);F(76,PlayerInfo);F(78,Players);F(62,Cash);F(33,AddCash);
       F(94,Send);F(97,One);F(96,Two);F(77,System);F(46,Cargo);F(32,AddCargo);F(99,RemoveCargo);
-      F(79,Rep);F(107,SetRep);F(105,One);F(87,One);F(89,Two);F(42,Ban);F(90,One);F(43,Two);
+      F(79,Rep);F(107,SetRep);F(105,One);F(87,Kick);F(89,KickReason);F(42,Ban);F(90,One);F(43,Two);
       F(72,Group);F(69,State);F(80,GetReserved);F(108,SetReserved);F(60,Base);F(81,System);
       F(64,ByShip);F(66,ByName);F(44,NPC);F(178,playerCount);F(179,serverLoad);F(174,npcDisabled);
       F(61,BaseHealth);F(50,Send);F(102,ResetRep);F(85,CharMenu);
+      F(55,Account);F(58,AccountId);F(65,Online);F(57,AccountDir);F(196,acctRoot);
       default:return nullptr;
     }
 #undef F
