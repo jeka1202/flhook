@@ -1,4 +1,6 @@
-# FLHook.NET v0.3.2 stock plugin pack
+# FLHook.NET v0.3.3 stock plugin pack
+The console now prints an aligned plugin table automatically at startup and after reload. Use csplugins for the table and cscommands for registered chat commands grouped by plugin. Counts exclude native/local-console commands and dynamic OnCommand handlers. PLUGINS_STATUS.txt includes both views.
+
 This experimental build includes TempBan, GetRep, HelpExpanded and MiscellaneousCommands. See STOCK_PLUGINS.md for install, commands, safety, differences and test sequence. v0.3.1 remains the unchanged fallback.
 
 # FLHook.NET v0.3.1 experimental
