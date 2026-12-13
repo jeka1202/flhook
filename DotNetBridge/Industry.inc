@@ -127,3 +127,19 @@ extern "C" int __stdcall FLBridge_Industry(int op,unsigned id,unsigned other,Api
         if(code)return code;*out=r;return 0;
     }catch(int code){return code;}catch(...){Log("Industry native exception");return -5;}
 }
+
+extern "C" int __stdcall FLBridge_MineAward(unsigned client,unsigned good,unsigned count){
+    if(state!=2||!commonVerified||GetCurrentThreadId()!=gameThread||!inEvent||!count||count>100000)return -3;
+    try{
+        CurrentShip(client);
+        unsigned base=0;bool commodity=false;float hold=0;
+        int code=Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetBase@Player@pub@@YAHABIAAI@Z")(client,base);
+        if(code||base)return -3;
+        code=Engine<int(__cdecl*)(const unsigned&,bool&)>("?IsCommodity@pub@@YAHABIAA_N@Z")(good,commodity);
+        if(code||!commodity)return -3;
+        float volume=ReadIndustry<float>(Equipment(good),92);
+        code=Engine<int(__cdecl*)(const unsigned&,float&)>("?GetRemainingHoldSize@Player@pub@@YAHABIAAM@Z")(client,hold);
+        if(code||!std::isfinite(volume)||volume<0||!std::isfinite(hold)||hold<0||double(volume)*count>hold+0.00001)return -3;
+        return Engine<int(__cdecl*)(const unsigned&,const unsigned&,unsigned,float,bool)>("?AddCargo@Player@pub@@YAHABI0IM_N@Z")(client,good,count,1.0f,false);
+    }catch(int code){return code;}catch(...){return -5;}
+}
