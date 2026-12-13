@@ -1,7 +1,7 @@
 #include "GameApi.h"
 #include <cwchar>
 #include <cstdarg>
-static bool replied=false, banned=false,reserved=false,npcDisabled=false;
+static bool apiPassed=false,replied=false, banned=false,reserved=false,npcDisabled=false;
 static unsigned playerCount=1,serverLoad=17;
 static int cash=123456,cargoCount=8;
 static float rep=0.25f;
@@ -9,7 +9,8 @@ typedef const std::wstring& WS;
 __declspec(dllexport) void PrintUserCmdText(unsigned client,std::wstring format,...) {
     va_list args;va_start(args,format);
     const wchar_t* value=va_arg(args,const wchar_t*);va_end(args);
-    replied=(client==42&&format==L"%ls"&&value&&wcscmp(value,L"C# plugin works! Client ID: 42")==0);
+    replied=replied||(client==42&&format==L"%ls"&&value&&wcscmp(value,L"C# plugin works! Client ID: 42")==0);
+    apiPassed=apiPassed||(client==42&&format==L"%ls"&&value&&wcscmp(value,L"API tests passed")==0);
 }
 static bool Valid(unsigned id){return id==42;}
 static int PlayerInfo(WS name,HookPlayerInfo& p,bool) {
@@ -41,6 +42,7 @@ static int BaseHealth(WS,float& a,float& b){a=100;b=200;return 0;}
 static bool CharMenu(unsigned){return false;}
 extern "C" __declspec(dllexport) int __cdecl BridgeSmokeMarker(){return 1;}
 extern "C" __declspec(dllexport) int __cdecl BridgeSmokeReplied(){return replied?1:0;}
+extern "C" __declspec(dllexport) int __cdecl BridgeSmokeApiPassed(){return apiPassed?1:0;}
 extern "C" __declspec(dllexport) FARPROC __cdecl BridgeSmokeResolve(unsigned ordinal) {
 #define F(n,f) case n:return reinterpret_cast<FARPROC>(&f)
     switch(ordinal) {
