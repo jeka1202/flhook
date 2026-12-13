@@ -87,6 +87,7 @@ namespace FLHook.NET {
     }
     public struct Vector3 {
         public float X,Y,Z;
+        public Vector3(float x,float y,float z){X=x;Y=y;Z=z;}
         internal Vector3(Record r){X=r.X;Y=r.Y;Z=r.Z;}
         public override string ToString(){return String.Format("{0:F1}, {1:F1}, {2:F1}",X,Y,Z);}
     }
@@ -134,7 +135,7 @@ namespace FLHook.NET {
         public string Name {get;private set;}
         internal GroupMember(Record r){Id=r.A;Name=r.Name;}
     }
-    public sealed class Player {
+    public sealed partial class Player {
         public uint Id {get;private set;}
         internal Player(uint id){Id=id;}
         public PlayerInfo Info {get{return new PlayerInfo(Native.One(Op.Player,Id));}}
@@ -175,7 +176,7 @@ namespace FLHook.NET {
         public bool ReservedSlot {get{return Native.One(Op.Reserved,Id).Number!=0;}set{Native.One(Op.SetReserved,Id,value:value?1:0);}}
         public bool InCharacterMenu {get{return Native.One(Op.CharacterMenu,Id).Number!=0;}}
     }
-    public sealed class Ship {
+    public sealed partial class Ship {
         public uint Id {get;private set;}
         public Ship(uint id){if(id==0)throw new ArgumentException("Object ID must be nonzero");Id=id;}
         public Vector3 Position {get{return new Vector3(Native.One(Op.Position,Id));}}
