@@ -1,3 +1,6 @@
+# FLHook.NET v0.3.2 stock plugin pack
+This experimental build includes TempBan, GetRep, HelpExpanded and MiscellaneousCommands. See STOCK_PLUGINS.md for install, commands, safety, differences and test sequence. v0.3.1 remains the unchanged fallback.
+
 # FLHook.NET v0.3.1 experimental
 v0.2.1 is the tested fallback, unchanged. Back up EXE/flhook_plugins/FLBridge.dll and EXE/FLHook.NET, stop FLServer, extract this ZIP into EXE with overwrite, run FLHook.NET/UNBLOCK.bat for this trusted package, then start the test server. Do not replace original FLHook.dll/server.dll. Exact pinned versions only.
 Drop .cs (C# 5) in FLHook.NET/Plugins or a source subdirectory. Compiler uses Windows csc.exe. Native bridge, SDK and Core DLL must be upgraded together. See API.md for base API, V03_API.md for 60 extra operations and reload, HOOK_CATALOG.md for 193 identifiers. Extra native hooks are opt-in and disabled unless listed in HOOKS.txt. Local console: csplugins, csreload, csautoon, csautooff. Auto reload disabled initially. Reload requests may also be made by creating RELOAD.request in FLHook.NET. Plugin data persists in Data/.
