@@ -15,14 +15,15 @@ namespace FLHook.NET {
             try {lock(logLock)File.AppendAllText(Path.Combine(Root,"FLHook.NET.log"),DateTime.UtcNow.ToString("o")+" "+message+Environment.NewLine);}catch{}
         }
         public static int Initialize(string directory) {
-            try {
-                Root=Path.GetFullPath(directory);Log("Bootstrap v0.2.1 entered: "+Root);
-                if(IntPtr.Size!=4)throw new InvalidOperationException("x86 required");
-                AppDomain.CurrentDomain.AssemblyResolve+=ResolveSdk;
-                Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));
-                Log("SDK loaded");
-                return StartRunner();
-            }catch(Exception e){Log(e.ToString());return 1;}
+            try {Setup(directory);return StartRunner();}
+            catch(Exception e){Log(e.ToString());return 1;}
+        }
+        internal static void Setup(string directory) {
+            Root=Path.GetFullPath(directory);Log("Bootstrap v0.3 entered: "+Root);
+            if(IntPtr.Size!=4)throw new InvalidOperationException("x86 required");
+            AppDomain.CurrentDomain.AssemblyResolve+=ResolveSdk;
+            Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));
+            Log("SDK loaded");
         }
         private static Assembly ResolveSdk(object sender,ResolveEventArgs args) {
             try{if(new AssemblyName(args.Name).Name=="FLHook.NET.SDK")return Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));}
@@ -30,9 +31,10 @@ namespace FLHook.NET {
             return null;
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int StartRunner(){return Runner.Initialize();}
+        private static int StartRunner(){return Host.Initialize();}
     }
     internal static class Compiler {
+        internal static int Failures;
         private static string Quote(string s){return "\""+s+"\"";}
         private static string Fingerprint(string[] sources,string sdk,string csc) {
             using(SHA256 sha=SHA256.Create()) {
@@ -76,6 +78,7 @@ namespace FLHook.NET {
             }finally{try{Directory.Delete(temp,true);}catch{}}
         }
         internal static List<string> Build() {
+            Failures=0;
             string src=Path.Combine(Bootstrap.Root,"Plugins"),cache=Path.Combine(Bootstrap.Root,"Compiled");
             string sdk=Path.Combine(Bootstrap.Root,"FLHook.NET.SDK.dll");
             string csc=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"Microsoft.NET","Framework","v4.0.30319","csc.exe");
@@ -89,37 +92,29 @@ namespace FLHook.NET {
             }
             groups.Sort((a,b)=>StringComparer.OrdinalIgnoreCase.Compare(a.Key,b.Key));
             foreach(var g in groups) {
-                if(!names.Add(g.Key)){Bootstrap.Log("Duplicate plugin name: "+g.Key);continue;}
+                if(!names.Add(g.Key)){Failures++;Bootstrap.Log("Duplicate plugin name: "+g.Key);continue;}
                 try {
                     if(!File.Exists(csc))throw new FileNotFoundException("Windows csc.exe missing",csc);
                     result.Add(Compile(g.Key,g.Value,cache,sdk,csc));
-                }catch(Exception e){Bootstrap.Log("Source plugin rejected "+g.Key+": "+e);}
+                }catch(Exception e){Failures++;Bootstrap.Log("Source plugin rejected "+g.Key+": "+e);}
             }
             string[] binaries=Directory.GetFiles(src,"*.dll");Array.Sort(binaries,StringComparer.OrdinalIgnoreCase);
             foreach(string dll in binaries) {
                 if(names.Add(Path.GetFileNameWithoutExtension(dll)))result.Add(dll);
-                else Bootstrap.Log("Duplicate binary plugin ignored "+dll);
+                else {Failures++;Bootstrap.Log("Duplicate binary plugin ignored "+dll);}
             }
             return result;
         }
     }
     internal static class Runner {
-        [UnmanagedFunctionPointer(CallingConvention.StdCall,CharSet=CharSet.Unicode)]
-        private delegate int Command(uint client,[MarshalAs(UnmanagedType.LPWStr)]string text);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall,CharSet=CharSet.Unicode)]
-        private delegate void EventCallback(int kind,uint client,uint a,uint b,[MarshalAs(UnmanagedType.LPWStr)]string text);
-        [DllImport("FLBridge.dll",EntryPoint="FLBridge_Register",ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
-        private static extern int Register(Command command);
-        [DllImport("FLBridge.dll",EntryPoint="FLBridge_RegisterEvents",ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
-        private static extern int RegisterEvents(EventCallback callback);
-        private static Command command;
-        private static EventCallback events;
         private static readonly List<Plugin> plugins=new List<Plugin>();
+        private static readonly List<Plugin> activated=new List<Plugin>();
         private sealed class Handler {internal Plugin Plugin;internal MethodInfo Method;}
         private sealed class TimerHandler {internal Handler Handler;internal int Interval;internal long Due;}
         private static readonly Dictionary<string,Handler> commands=new Dictionary<string,Handler>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<EventType,List<Handler>> handlers=new Dictionary<EventType,List<Handler>>();
         private static readonly List<TimerHandler> timers=new List<TimerHandler>();
+        private static readonly Dictionary<HookId,List<Handler>> rawHandlers=new Dictionary<HookId,List<Handler>>();
         private static readonly Stopwatch clock=Stopwatch.StartNew();
         private static readonly Queue<Action> posts=new Queue<Action>();
         private static bool stopped;
@@ -146,15 +141,23 @@ namespace FLHook.NET {
                     if(!handlers.TryGetValue(a.Type,out list)){list=new List<Handler>();handlers.Add(a.Type,list);}
                     list.Add(new Handler{Plugin=plugin,Method=m});
                 }
+                foreach(HookAttribute a in m.GetCustomAttributes(typeof(HookAttribute),true)) {
+                    if((uint)a.Id>=193||p.Length!=1||p[0].ParameterType!=typeof(HookEvent)||m.ReturnType!=typeof(void)) {Bootstrap.Log("Invalid hook "+m.Name);continue;}
+                    List<Handler> list;
+                    if(!rawHandlers.TryGetValue(a.Id,out list)){list=new List<Handler>();rawHandlers.Add(a.Id,list);}
+                    list.Add(new Handler{Plugin=plugin,Method=m});
+                }
                 foreach(EveryAttribute a in m.GetCustomAttributes(typeof(EveryAttribute),true)) {
                     if(p.Length!=0||m.ReturnType!=typeof(void)||a.Milliseconds<100){Bootstrap.Log("Invalid timer "+m.Name);continue;}
                     timers.Add(new TimerHandler{Handler=new Handler{Plugin=plugin,Method=m},Interval=a.Milliseconds,Due=clock.ElapsedMilliseconds+a.Milliseconds});
                 }
             }
         }
-        internal static int Initialize() {
+        internal static bool Prepare() {
             Server.PostSink=Post;
-            foreach(string file in Compiler.Build()) {
+            List<string> files=Compiler.Build();
+            int failures=Compiler.Failures;
+            foreach(string file in files) {
                 try {
                     Assembly a=Assembly.LoadFrom(file);
                     foreach(Type t in a.GetTypes()) {
@@ -163,20 +166,46 @@ namespace FLHook.NET {
                             Plugin p=(Plugin)Activator.CreateInstance(t);
                             p.DataDirectory=Path.Combine(Bootstrap.Root,"Data",Path.GetFileNameWithoutExtension(file),t.Name);
                             Directory.CreateDirectory(p.DataDirectory);
-                            p.LogSink=m=>Bootstrap.Log(t.FullName+": "+m);
-                            p.OnLoad();Discover(p);plugins.Add(p);Bootstrap.Log("Loaded "+t.FullName);
-                        }catch(Exception e){Bootstrap.Log("Plugin initialization rejected "+t.FullName+": "+e);}
+                            string typeName=t.FullName;
+                            p.LogSink=m=>Bootstrap.Log(typeName+": "+m);
+                            Discover(p);plugins.Add(p);Bootstrap.Log("Prepared "+typeName);
+                        }catch(Exception ex){failures++;Bootstrap.Log("Plugin preparation rejected "+t.FullName+": "+ex);}
                     }
-                }catch(Exception e){Bootstrap.Log(file+": "+e);}
+                }catch(Exception ex){failures++;Bootstrap.Log(file+": "+ex);}
             }
-            command=Dispatch;events=DispatchEvent;
-            if(Register(command)!=1||RegisterEvents(events)!=1)throw new InvalidOperationException("Native registration failed");
-            Bootstrap.Log("Ready: "+plugins.Count+" plugin(s), "+commands.Count+" command(s), "+timers.Count+" timer(s)");
-            var names=new List<string>(commands.Keys);names.Sort(StringComparer.OrdinalIgnoreCase);
-            Bootstrap.Log("Registered commands: "+String.Join(", ",names.ToArray()));
-            return 0;
+            return failures==0;
         }
-        private static int Dispatch(uint client,string text) {
+        internal static void Activate() {
+            foreach(Plugin p in plugins) {
+                activated.Add(p);
+                p.OnLoad();
+                Bootstrap.Log("Loaded "+p.GetType().FullName);
+            }
+            Bootstrap.Log("Ready: "+Status());
+        }
+        internal static string Status() {
+            var names=new List<string>(commands.Keys);names.Sort(StringComparer.OrdinalIgnoreCase);
+            var types=new List<string>();foreach(var p in plugins)types.Add(p.GetType().FullName);
+            return plugins.Count+" plugin(s), "+commands.Count+" command(s), "+timers.Count+" timer(s); plugins: "+String.Join(", ",types.ToArray())+"; commands: "+String.Join(", ",names.ToArray());
+        }
+        internal static uint[] RawSubscriptions() {
+            var ids=new List<uint>();foreach(HookId id in rawHandlers.Keys)ids.Add((uint)id);return ids.ToArray();
+        }
+        internal static int DispatchRaw(uint id,uint count,uint mask,uint flags,ulong[] args) {
+            if(stopped)return 0;
+            List<Handler> list;
+            if(!rawHandlers.TryGetValue((HookId)id,out list))return 0;
+            var ev=new HookEvent(id,count,mask,flags,args);
+            foreach(Handler h in list)Invoke(h,new object[]{ev});
+            return ev.Cancelled?1:0;
+        }
+        internal static void Stop() {
+            if(stopped)return;
+            lock(posts){stopped=true;posts.Clear();}
+            foreach(Plugin p in activated)try{p.OnUnload();}catch(Exception e){Bootstrap.Log(e.ToString());}
+            activated.Clear();
+        }
+        internal static int Dispatch(uint client,string text) {
             try {
                 if(String.IsNullOrEmpty(text))return 0;
                 text=text.TrimEnd();
@@ -202,7 +231,7 @@ namespace FLHook.NET {
             }catch(Exception e){Bootstrap.Log("CMD dispatcher: "+e);}
             return 0;
         }
-        private static void DispatchEvent(int kind,uint client,uint a,uint b,string text) {
+        internal static void DispatchEvent(int kind,uint client,uint a,uint b,string text) {
             try {
                 if(stopped)return;
                 var ev=new GameEvent(kind,client,a,b,text);
@@ -220,11 +249,7 @@ namespace FLHook.NET {
                 }
                 List<Handler> list;
                 if(handlers.TryGetValue(ev.Type,out list))foreach(var h in list)Invoke(h,new object[]{ev});
-                if(ev.Type==EventType.Shutdown) {
-                    Bootstrap.Log("Shutdown event received; stopping dispatcher");
-                    lock(posts){stopped=true;posts.Clear();}
-                    foreach(var p in plugins)try{p.OnUnload();}catch(Exception e){Bootstrap.Log(e.ToString());}
-                }
+                if(ev.Type==EventType.Shutdown)Stop();
             }catch(Exception e){Bootstrap.Log(e.ToString());}
         }
     }
