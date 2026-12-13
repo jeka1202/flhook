@@ -2,3 +2,5 @@ LIBRARY FLBridge
 EXPORTS
     FLBridge_Register=_FLBridge_Register@4
     FLBridge_Reply=_FLBridge_Reply@8
+    FLBridge_Api=_FLBridge_Api@36
+    FLBridge_RegisterEvents=_FLBridge_RegisterEvents@4
