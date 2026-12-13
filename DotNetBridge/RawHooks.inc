@@ -1369,7 +1369,7 @@ static void AddRawHooks(PLUGIN_INFO* p) {
     FILE* f=nullptr;if(_wfopen_s(&f,path.c_str(),L"rt")||!f)return;
     char line[128];while(fgets(line,sizeof(line),f)){
         char* end=nullptr;long id=strtol(line,&end,10);
-        if(end!=line&&id>=0&&id<193)rawEnabled[id]=true;
+        if(end!=line&&id>=0&&id<193&&id!=43)rawEnabled[id]=true;
     }
     fclose(f);
     const bool* enabled=rawEnabled;
@@ -1405,7 +1405,7 @@ static void AddRawHooks(PLUGIN_INFO* p) {
     if(enabled[38])p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&Raw38,(PLUGIN_CALLBACKS)38,0));
     if(enabled[39])p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&Raw39,(PLUGIN_CALLBACKS)39,0));
     if(enabled[41])p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&Raw41,(PLUGIN_CALLBACKS)41,0));
-    if(enabled[43])p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&Raw43,(PLUGIN_CALLBACKS)43,0));
+    // ID 43 is reserved for the bounded stock login policy.
     if(enabled[44])p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&Raw44,(PLUGIN_CALLBACKS)44,0));
     if(enabled[46])p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&Raw46,(PLUGIN_CALLBACKS)46,0));
     if(enabled[47])p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&Raw47,(PLUGIN_CALLBACKS)47,0));
