@@ -1,0 +1,4 @@
+LIBRARY FLBridge
+EXPORTS
+    FLBridge_Register=_FLBridge_Register@4
+    FLBridge_Reply=_FLBridge_Reply@8
