@@ -113,12 +113,12 @@ namespace FLHook.NET {
         }
         private static void WriteStatus() {
             try {
-                string status="FLHook.NET v0.3; generation "+generation+"; auto reload="+autoReload+Environment.NewLine+
-                    (active==null?"No active generation":active.Status())+Environment.NewLine+"Experimental subscriptions: "+String.Join(",",Array.ConvertAll(subscriptions,x=>x.ToString()));
+                string status="FLHook.NET v0.3.1; generation "+generation+"; auto reload="+autoReload+Environment.NewLine+
+                    (active==null?"No active generation":active.Status())+Environment.NewLine+"Experimental subscriptions: "+(subscriptions.Length==0?"none":String.Join(",",Array.ConvertAll(subscriptions,x=>x.ToString())));
                 File.WriteAllText(PathAt("PLUGINS_STATUS.txt"),status);
                 Bootstrap.Log(status);
                 // Console is available only while native state is ready.
-                ConsolePrint(status.Length>2000?status.Substring(0,2000):status);
+                ConsolePrint((status.Length>2000?status.Substring(0,2000):status)+Environment.NewLine);
             }catch(Exception e){Bootstrap.Log("Status: "+e);}
         }
         private static void Controls() {
