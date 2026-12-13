@@ -9,6 +9,7 @@ static bool __cdecl ConsoleControl(void* cmd,const std::wstring& token) {
     else if(token==L"csplugins")action=2;
     else if(token==L"csautoon")action=3;
     else if(token==L"csautooff")action=4;
+    else if(token==L"tempban"||token==L"tempunban"||token==L"tempbans")action=5;
     else return false;
 #ifndef BRIDGE_SMOKE_TEST
     FARPROC expected=GetProcAddress(hookModule,"?DoPrint@CConsole@@UAEXABV?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@@Z");
@@ -16,6 +17,22 @@ static bool __cdecl ConsoleControl(void* cmd,const std::wstring& token) {
 #else
     if(cmd!=reinterpret_cast<void*>(1))return false;
 #endif
+    if(action==5) {
+        if(!stockAdmin)return false;
+        try{
+            std::wstring a,b;
+#ifndef BRIDGE_SMOKE_TEST
+            if(token!=L"tempbans") {
+                a=Hook<std::wstring(__thiscall*)(void*,unsigned)>(5)(cmd,1);
+                b=Hook<std::wstring(__thiscall*)(void*,unsigned)>(8)(cmd,2);
+            }
+#else
+            a=L"CI Pilot";b=L"5";
+#endif
+            if(stockAdmin(token.c_str(),a.c_str(),b.c_str())!=1)return false;
+            returncode=SKIPPLUGINS_NOFUNCTIONCALL;return true;
+        }catch(...){Log("Stock admin dispatch exception");return false;}
+    }
     if(InterlockedCompareExchange(&pendingControl,action,0)!=0) {
         Log("Console control request already pending");
     }else Log("Local console control request accepted");
