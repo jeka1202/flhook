@@ -19,7 +19,7 @@ namespace FLHook.NET {
             catch(Exception e){Log(e.ToString());return 1;}
         }
         internal static void Setup(string directory) {
-            Root=Path.GetFullPath(directory);Log("Bootstrap v0.4.0 entered: "+Root);
+            Root=Path.GetFullPath(directory);Log("Bootstrap v0.4.1 entered: "+Root);
             if(IntPtr.Size!=4)throw new InvalidOperationException("x86 required");
             AppDomain.CurrentDomain.AssemblyResolve+=ResolveSdk;
             Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));
@@ -155,6 +155,7 @@ namespace FLHook.NET {
         }
         internal static bool Prepare() {
             Server.PostSink=Post;
+            Server.PurchasePolicy=DenyPurchase;
             List<string> files=Compiler.Build();
             int failures=Compiler.Failures;
             foreach(string file in files) {
@@ -235,6 +236,14 @@ namespace FLHook.NET {
                 catch(Exception e){Bootstrap.Log("Admin plugin "+p.GetType().Name+": "+e.GetType().Name);return "ERR plugin command failed";}
             }
             return null;
+        }
+        internal static bool Mining(int kind,uint client,uint projectile) {
+            if(stopped||client==0)return false;
+            foreach(Plugin p in activated) {
+                try{if(kind==1?p.OnMiningRequest(new Player(client)):p.OnMiningCollision(new Player(client),projectile))return true;}
+                catch(Exception e){Bootstrap.Log("Mining policy "+p.GetType().Name+": "+e.Message);}
+            }
+            return false;
         }
         internal static bool DenyPurchase(uint client,uint baseId,uint goodId,int count) {
             if(stopped||client==0)return false;
