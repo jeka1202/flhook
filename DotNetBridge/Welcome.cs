@@ -38,12 +38,35 @@ public sealed class WelcomePlugin : Plugin {
         if(String.IsNullOrWhiteSpace(faction)){player.Reply("Usage: /csrep faction_nickname");return;}
         player.Reply(faction+": "+player.GetReputation(faction));
     }
+    private void Probe(Player p,string label,Func<object> read) {
+        try {
+            object result=read();
+            p.Reply(label+": "+result);
+            Log("PROBE PASS "+label+": "+result);
+        }catch(GameApiException e) {
+            p.Reply(label+": error "+e.Code);
+            Log("PROBE FAIL "+label+": "+e);
+        }catch(Exception e) {
+            p.Reply(label+": unavailable");
+            Log("PROBE FAIL "+label+": "+e);
+        }
+    }
     [Command("csv03")]
     public void V03(Player player) {
-        player.Reply("Rank: "+player.Rank+" | Kills: "+player.Kills+" | Assets: "+player.AssetValue);
-        Ship ship=player.Ship;
-        if(ship!=null)player.Reply("Ship archetype: "+ship.ArchetypeId+" | System: "+ship.SystemId+" | Mass: "+ship.Mass);
-        player.Reply("Current system ID: "+Universe.ResolveSystem(player.System));
+        Probe(player,"Rank",()=>player.Rank);
+        Probe(player,"Kills",()=>player.Kills);
+        Probe(player,"Assets",()=>player.AssetValue);
+        Probe(player,"Player ship archetype",()=>player.ArchetypeId);
+        Probe(player,"System ID",()=>player.Info.SystemId);
+        Probe(player,"System nickname",()=>player.System);
+        Probe(player,"Resolved system ID",()=>Universe.ResolveSystem(player.System));
+        Ship ship=null;
+        Probe(player,"Ship object ID",()=>{ship=player.Ship;return ship==null?0u:ship.Id;});
+        if(ship!=null) {
+            Probe(player,"Ship archetype",()=>ship.ArchetypeId);
+            Probe(player,"Ship system ID",()=>ship.SystemId);
+            Probe(player,"Ship mass",()=>ship.Mass);
+        }else player.Reply("Launch into space for object tests.");
     }
     [Event(EventType.PlayerLaunch)]
     public void Launch(GameEvent e){Log("PlayerLaunch: "+e.ClientId+" ship "+e.A);}
