@@ -8,6 +8,8 @@ namespace FLHook.NET {
         public virtual void OnUnload() {}
         public virtual string OnAdminCommand(string command,string argument,string value) {return null;}
         public virtual bool OnAccountLogin(uint clientId,string accountId) {return false;}
+        public virtual bool OnMiningRequest(Player player) {return false;}
+        public virtual bool OnMiningCollision(Player player,uint projectile) {return false;}
         public virtual bool DenyPurchase(Player player,uint baseId,uint goodId,int count) {return false;}
         public virtual bool OnCommand(Player player,string command,string arguments) {return false;}
         public virtual void OnEvent(GameEvent e) {}
@@ -197,6 +199,8 @@ namespace FLHook.NET {
     }
     public static class Server {
         internal static Action<Action> PostSink;
+        internal static Func<uint,uint,uint,int,bool> PurchasePolicy;
+        public static bool PurchaseAllowed(Player p,uint baseId,uint goodId,int count){return PurchasePolicy!=null&&!PurchasePolicy(p.Id,baseId,goodId,count);}
         public static Player GetPlayer(uint id){if(id<1||id>249)throw new ArgumentOutOfRangeException("id");return new Player(id);}
         public static Player FindPlayer(string name) {
             uint id=Native.One(Op.ClientByName,arg:name).A;
