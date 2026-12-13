@@ -16,11 +16,16 @@ dumpbin /headers "%DIST%\flhook_plugins\FLBridge.dll" | findstr /C:"14C machine 
 copy /Y Welcome.cs "%DIST%\FLHook.NET\Plugins\Welcome.cs" >nul || exit /b 1
 copy /Y BUILD_PLUGINS.bat "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" >nul || exit /b 1
 copy /Y README.md "%DIST%\README.md" >nul || exit /b 1
+copy /Y API.md "%DIST%\API.md" >nul || exit /b 1
+copy /Y UNBLOCK.bat "%DIST%\FLHook.NET\UNBLOCK.bat" >nul || exit /b 1
 call "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" || exit /b 1
 cd /d "%~dp0"
 cl /nologo /LD /O2 /EHsc /MD SmokeHook.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\FLHook.dll" || exit /b 1
+cl /nologo /LD /O2 /EHsc /MD SmokeEngine.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\server.dll" || exit /b 1
 cl /nologo /O2 /EHsc /MD Smoke.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\Smoke.exe" || exit /b 1
 xcopy /E /I /Y "%DIST%\FLHook.NET" "%SMOKE%\FLHook.NET" >nul || exit /b 1
+copy /Y ApiSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ApiSmokePlugin.cs" >nul || exit /b 1
+del /Q "%SMOKE%\FLHook.NET\Compiled\*.dll"
 copy /Y "%DIST%\flhook_plugins\FLBridge.dll" "%SMOKE%\flhook_plugins\FLBridge.dll" >nul || exit /b 1
 pushd "%SMOKE%"
 Smoke.exe reject
@@ -34,5 +39,13 @@ if exist FLHook.NET\FLHook.NET.log type FLHook.NET\FLHook.NET.log
 if exist flhook_plugins\FLBridge.log type flhook_plugins\FLBridge.log
 popd
 if not "%RC%"=="0" exit /b %RC%
-echo CI smoke test passed.
+pushd "%SMOKE%"
+Smoke.exe
+set "RC=%ERRORLEVEL%"
+if exist FLHook.NET\FLHook.NET.log type FLHook.NET\FLHook.NET.log
+popd
+if not "%RC%"=="0" exit /b %RC%
+findstr /L /C:"Cache hit ApiSmokePlugin" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
+findstr /L /C:"Cache hit Welcome" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
+echo CI smoke test passed (clean compilation and cached restart).
 exit /b 0
