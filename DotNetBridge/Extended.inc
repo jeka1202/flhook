@@ -59,7 +59,8 @@ ExtResolveGood=56,
 ExtResolveLoadout=57,
 ExtFindObject=58,
 ExtNextSystem=59,
-ExtNextBase=60};
+ExtNextBase=60,
+ExtFromGood=61};
 extern "C" int __stdcall FLBridge_Extended(int op,unsigned id,unsigned other,int value,
     float x,float y,float z,const wchar_t* text,ApiRecord* out) {
     if(!out)return -3;
@@ -82,7 +83,33 @@ extern "C" int __stdcall FLBridge_Extended(int op,unsigned id,unsigned other,int
         case ExtPlayerRelativeHealth: {if(!Valid(id))return 3;code=Engine<int(__cdecl*)(const unsigned&,float&)>("?GetRelativeHealth@Player@pub@@YAHABIAAM@Z")(id,r.x);break;}
         case ExtPlayerReputationId: {if(!Valid(id))return 3;code=Engine<int(__cdecl*)(const unsigned&,int&)>("?GetRep@Player@pub@@YAHABIAAH@Z")(id,r.number);break;}
         case ExtPlayerGroupSize: {if(!Valid(id))return 3;code=Engine<int(__cdecl*)(unsigned,unsigned&)>("?GetGroupSize@Player@pub@@YAHIAAI@Z")(id,r.a);break;}
-        case ExtShipArchetypeId: {if(!id)return -3;code=Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetArchetypeID@SpaceObj@pub@@YAHABIAAI@Z")(id,r.a);break;}
+        case ExtShipArchetypeId: {
+            if(!id)return -3;
+            unsigned client=Hook<unsigned(__cdecl*)(unsigned)>(64)(id);
+            if(client>=1&&client<=249&&Valid(client)) {
+                unsigned current=0;
+                int status=Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetShip@Player@pub@@YAHABIAAI@Z")(client,current);
+                // HkGetClientIDByShip may also match iShipOld. Require current ship.
+                if(!status&&current==id) {
+                    code=Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetShipID@Player@pub@@YAHABIAAI@Z")(client,r.a);
+                    if(!code&&!r.a)code=-2;
+                    break;
+                }
+            }
+            // On the pinned server.dll, GetArchetypeID is Good2Arch, not an object query.
+            unsigned good=0;
+            code=Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetGoodID@SpaceObj@pub@@YAHABIAAI@Z")(id,good);
+            if(!code&&good)code=Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetArchetypeID@SpaceObj@pub@@YAHABIAAI@Z")(good,r.a);
+            else if(!code)code=-2;
+            if(!code&&!r.a)code=-2;
+            break;
+        }
+        case ExtFromGood: {
+            if(!id)return -3;
+            code=Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetArchetypeID@SpaceObj@pub@@YAHABIAAI@Z")(id,r.a);
+            if(!code&&!r.a)code=-2;
+            break;
+        }
         case ExtShipType: {if(!id)return -3;code=Engine<int(__cdecl*)(unsigned,unsigned&)>("?GetType@SpaceObj@pub@@YAHIAAI@Z")(id,r.a);break;}
         case ExtShipSystemId: {if(!id)return -3;code=Engine<int(__cdecl*)(unsigned,unsigned&)>("?GetSystem@SpaceObj@pub@@YAHIAAI@Z")(id,r.a);break;}
         case ExtShipMass: {if(!id)return -3;code=Engine<int(__cdecl*)(const unsigned&,float&)>("?GetMass@SpaceObj@pub@@YAHABIAAM@Z")(id,r.x);break;}
