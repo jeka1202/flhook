@@ -74,6 +74,7 @@ static bool SupportedHook(HMODULE hook) {
 #include "Events.inc"
 #include "Extended.inc"
 #include "RawHooks.inc"
+#include "Stock.inc"
 #include "Control.inc"
 extern "C" int __stdcall FLBridge_Register(CommandCallback fn) {
     if(state!=1 || GetCurrentThreadId()!=gameThread || callback || !fn) return 0;
@@ -179,12 +180,13 @@ __declspec(dllexport) PLUGIN_INFO* Get_PluginInfo() {
     printFn=reinterpret_cast<PrintFn>(GetProcAddress(hook,BRIDGE_PRINT_EXPORT));
     if(!printFn) {Log("PrintUserCmdText export missing");return nullptr;}
     PLUGIN_INFO* p=new PLUGIN_INFO();
-    p->sName="FLHook.NET Bridge v0.3.1";p->sShortName="dotnet";
+    p->sName="FLHook.NET Bridge v0.3.2";p->sShortName="dotnet";
     p->bMayPause=false;p->bMayUnload=false;p->ePluginReturnCode=&returncode;
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUpdate,PLUGIN_HkIServerImpl_Update,0));
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUserCommand,PLUGIN_UserCmd_Process,0));
     AddEventHooks(p);
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&ConsoleControl,(PLUGIN_CALLBACKS)189,0));
+    AddStockHooks(p);
     AddRawHooks(p);
     return p;
 }
