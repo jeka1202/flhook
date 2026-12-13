@@ -19,7 +19,7 @@ namespace FLHook.NET {
             catch(Exception e){Log(e.ToString());return 1;}
         }
         internal static void Setup(string directory) {
-            Root=Path.GetFullPath(directory);Log("Bootstrap v0.3 entered: "+Root);
+            Root=Path.GetFullPath(directory);Log("Bootstrap v0.3.1 entered: "+Root);
             if(IntPtr.Size!=4)throw new InvalidOperationException("x86 required");
             AppDomain.CurrentDomain.AssemblyResolve+=ResolveSdk;
             Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));
