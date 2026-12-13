@@ -236,6 +236,14 @@ namespace FLHook.NET {
             }
             return null;
         }
+        internal static bool DenyPurchase(uint client,uint baseId,uint goodId,int count) {
+            if(stopped||client==0)return false;
+            foreach(Plugin p in activated) {
+                try{if(p.DenyPurchase(new Player(client),baseId,goodId,count))return true;}
+                catch(Exception e){Bootstrap.Log("Purchase policy "+p.GetType().Name+": "+e.Message);}
+            }
+            return false;
+        }
         internal static bool DenyLogin(uint client,string account) {
             if(stopped||String.IsNullOrEmpty(account))return false;
             foreach(Plugin p in plugins) {
