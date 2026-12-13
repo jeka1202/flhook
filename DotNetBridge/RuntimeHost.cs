@@ -26,6 +26,8 @@ namespace FLHook.NET {
         public bool DenyLogin(uint client,string account){return Runner.DenyLogin(client,account);}
         public uint[] Subscriptions(){return Runner.RawSubscriptions();}
         public string Status(){return Runner.Status();}
+        public string PluginList(){return Runner.PluginList();}
+        public string CommandList(){return Runner.CommandList();}
         public void Stop(){Runner.Stop();}
     }
 
@@ -66,7 +68,8 @@ namespace FLHook.NET {
         private static long nextScan;
         private static string observed="",stable="";
         private static bool closing,autoReload,busy;
-        private static int generation;
+        private static int generation,attempt;
+        private static string pendingReport;
         private static string PathAt(string name){return Path.Combine(Bootstrap.Root,name);}
         internal static int Initialize() {
             if(Marshal.SizeOf(typeof(RawPayload))!=80)throw new InvalidOperationException("raw ABI size mismatch");
@@ -100,7 +103,7 @@ namespace FLHook.NET {
                 setup.CachePath=PathAt("ShadowCache");
                 setup.ApplicationName="FLHook.NET";
                 Directory.CreateDirectory(setup.CachePath);
-                candidate=AppDomain.CreateDomain("FLHook.NET plugins "+(++generation),null,setup);
+                candidate=AppDomain.CreateDomain("FLHook.NET plugins "+(++attempt),null,setup);
                 next=(PluginGeneration)candidate.CreateInstanceFromAndUnwrap(typeof(PluginGeneration).Assembly.Location,typeof(PluginGeneration).FullName);
                 if(!next.Prepare(Bootstrap.Root))throw new InvalidOperationException("Candidate compilation/validation failed; previous generation retained");
                 next.Activate();
@@ -112,7 +115,7 @@ namespace FLHook.NET {
                 var enabled=new List<uint>();
                 foreach(uint id in ids)if(SubscribeRaw(id,1)==1)enabled.Add(id);else Bootstrap.Log("Hook "+id+" not registered (see HOOKS.txt)");
                 subscriptions=enabled.ToArray();
-                active=next;activeDomain=candidate;next=null;candidate=null;
+                active=next;activeDomain=candidate;generation=attempt;next=null;candidate=null;
                 Release(oldDomain,old);
                 stable=observed=snapshot;
                 Bootstrap.Log("Activated plugin generation "+generation+": "+candidateStatus);
@@ -121,18 +124,39 @@ namespace FLHook.NET {
             }catch(Exception e){Bootstrap.Log("Reload rejected: "+e);Release(candidate,next);return false;}
             finally{busy=false;}
         }
+        private static bool PrintReport(string report) {
+            // The native bridge is not ready during initial CLR bootstrap. Retry
+            // on its first ready tick, and never silently truncate a long list.
+            using(var reader=new StringReader(report)) {
+                string line;
+                while((line=reader.ReadLine())!=null) {
+                    if(line.Length==0){if(ConsolePrint(Environment.NewLine)!=1)return false;continue;}
+                    for(int i=0;i<line.Length;i+=1000)
+                        if(ConsolePrint(line.Substring(i,Math.Min(1000,line.Length-i))+Environment.NewLine)!=1)return false;
+                }
+            }
+            return true;
+        }
+        private static void ShowReport(string report) {
+            pendingReport=PrintReport(report)?null:report;
+        }
         private static void WriteStatus() {
             try {
-                string status="FLHook.NET v0.3.2; generation "+generation+"; auto reload="+autoReload+Environment.NewLine+
-                    (active==null?"No active generation":active.Status())+Environment.NewLine+"Experimental subscriptions: "+(subscriptions.Length==0?"none":String.Join(",",Array.ConvertAll(subscriptions,x=>x.ToString())));
-                File.WriteAllText(PathAt("PLUGINS_STATUS.txt"),status);
+                string nl=Environment.NewLine;
+                string status=nl+"FLHook.NET v0.3.3 | Generation "+generation+" | Auto reload: "+(autoReload?"ON":"OFF")+nl+
+                    (active==null?"No active generation"+nl:active.PluginList())+
+                    "  Experimental hooks: "+(subscriptions.Length==0?"none":String.Join(",",Array.ConvertAll(subscriptions,x=>x.ToString())))+nl+
+                    "  cscommands - list commands | csreload - reload plugins"+nl+nl;
+                string details=active==null?"":active.CommandList();
+                File.WriteAllText(PathAt("PLUGINS_STATUS.txt"),status+details);
                 Bootstrap.Log(status);
-                // Console is available only while native state is ready.
-                ConsolePrint((status.Length>2000?status.Substring(0,2000):status)+Environment.NewLine);
+                ShowReport(status);
             }catch(Exception e){Bootstrap.Log("Status: "+e);}
         }
         private static void Controls() {
+            if(pendingReport!=null&&PrintReport(pendingReport))pendingReport=null;
             int action=TakeControl();
+            if(action==6&&active!=null)ShowReport(Environment.NewLine+active.CommandList()+Environment.NewLine+"Local console: csplugins, cscommands, csreload, csautoon, csautooff, tempban, tempunban, tempbans"+Environment.NewLine);
             if(action==3||action==4) {
                 autoReload=action==3;
                 if(autoReload)File.WriteAllText(PathAt("AUTO_RELOAD.txt"),"enabled");
