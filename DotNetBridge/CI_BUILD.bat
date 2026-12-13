@@ -51,6 +51,7 @@ echo name = CI Pilot
 echo tstamp = 0,0
 echo money = 12345
 ) > "%SMOKE%\accounts\fixture\pilot.fl"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%CD%\StockFixture.ps1" -Root "%SMOKE%" || exit /b 1
 copy /Y ApiSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ApiSmokePlugin.cs" >nul || exit /b 1
 copy /Y ExtendedSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ExtendedSmokePlugin.cs" >nul || exit /b 1
 copy /Y ReloadSmoke.cs "%SMOKE%\FLHook.NET\Plugins\ReloadSmoke.cs" >nul || exit /b 1
@@ -69,6 +70,7 @@ if exist FLHook.NET\FLHook.NET.log type FLHook.NET\FLHook.NET.log
 if exist flhook_plugins\FLBridge.log type flhook_plugins\FLBridge.log
 popd
 if not "%RC%"=="0" exit /b %RC%
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%CD%\StockFixture.ps1" -Root "%SMOKE%" -Verify || exit /b 1
 pushd "%SMOKE%"
 Smoke.exe cached
 set "RC=%ERRORLEVEL%"
@@ -80,7 +82,7 @@ findstr /L /C:"Cache hit Welcome" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || ex
 findstr /L /C:"PROBE FAIL" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul && exit /b 1
 findstr /L /C:"PROBE PASS Ship archetype: 999" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"PROBE PASS Ship mass: 250.5" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
-findstr /L /C:"Successfully refreshed 1 characters for CI Pilot" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
+findstr /L /C:"Successfully refreshed 2 characters for CI Pilot" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"Loaded 1 factions" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 echo CI smoke test passed (including four stock plugins).
 exit /b 0
