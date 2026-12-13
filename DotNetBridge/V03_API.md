@@ -82,3 +82,6 @@ public sealed class Example : Plugin {
 }
 ```
 CI validates an isolated fake hook/engine, not every production event or real gameplay behavior. Windows 7 compatibility not verified. Native assembly layout must remain compatible with the pinned MSVC x86 build.
+
+## v0.3.1 correction
+The pinned engine implementation of SpaceObj::GetArchetypeID is a Good2Arch conversion. Ship.ArchetypeId now uses Player::GetShipID for the current player-owned ship, or GetGoodID followed by Good2Arch for other objects. Objects without a resolvable good return an error rather than a guessed ID. Archetypes.FromGood(goodId) exposes the conversion explicitly. /csv03 reports each independent read and logs PROBE PASS/FAIL.
