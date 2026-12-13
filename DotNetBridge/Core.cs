@@ -2,30 +2,45 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 namespace FLHook.NET {
+    // CLR enters this type before any type from the SDK is referenced.
     public static class Bootstrap {
+        internal static string Root;
+        internal static void Log(string message) {
+            try { File.AppendAllText(Path.Combine(Root,"FLHook.NET.log"),DateTime.UtcNow.ToString("o")+" "+message+Environment.NewLine); } catch {}
+        }
+        public static int Initialize(string directory) {
+            try {
+                Root=Path.GetFullPath(directory);
+                Log("Bootstrap entered: "+Root);
+                if(IntPtr.Size!=4) throw new InvalidOperationException("x86 required");
+                AppDomain.CurrentDomain.AssemblyResolve += ResolveSdk;
+                Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));
+                Log("SDK loaded");
+                return StartRunner();
+            } catch(Exception e) {Log(e.ToString());return 1;}
+        }
+        private static Assembly ResolveSdk(object sender,ResolveEventArgs args) {
+            try {
+                if(new AssemblyName(args.Name).Name=="FLHook.NET.SDK")
+                    return Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));
+            } catch(Exception e) {Log(e.ToString());}
+            return null;
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int StartRunner() {return Runner.Initialize();}
+    }
+    internal static class Runner {
         [UnmanagedFunctionPointer(CallingConvention.StdCall,CharSet=CharSet.Unicode)]
         private delegate int Command(uint client,[MarshalAs(UnmanagedType.LPWStr)] string text);
         [DllImport("FLBridge.dll",EntryPoint="FLBridge_Register",ExactSpelling=true,CallingConvention=CallingConvention.StdCall)]
         private static extern int Register(Command command);
         private static Command callback;
-        private static string root;
         private static readonly List<Plugin> plugins=new List<Plugin>();
-        private static void Log(string message) {
-            try { File.AppendAllText(Path.Combine(root,"FLHook.NET.log"),DateTime.UtcNow.ToString("o")+" "+message+Environment.NewLine); } catch {}
-        }
-        public static int Initialize(string directory) {
-            try {
-                root=Path.GetFullPath(directory);
-                if(IntPtr.Size!=4) throw new InvalidOperationException("x86 required");
-                string sdk=Path.Combine(root,"FLHook.NET.SDK.dll");
-                Assembly.LoadFrom(sdk);
-                return InitializePlugins();
-            } catch(Exception e) {Log(e.ToString());return 1;}
-        }
-        private static int InitializePlugins() {
-            string dir=Path.Combine(root,"Compiled");
+        internal static int Initialize() {
+            string dir=Path.Combine(Bootstrap.Root,"Compiled");
             Directory.CreateDirectory(dir);
             string[] files=Directory.GetFiles(dir,"*.dll"); Array.Sort(files,StringComparer.OrdinalIgnoreCase);
             foreach(string file in files) {
@@ -34,13 +49,13 @@ namespace FLHook.NET {
                     foreach(Type t in a.GetTypes()) {
                         if(t.IsAbstract || !t.IsPublic || !typeof(Plugin).IsAssignableFrom(t)) continue;
                         Plugin p=(Plugin)Activator.CreateInstance(t);p.OnLoad();plugins.Add(p);
-                        Log("Loaded "+t.FullName);
+                        Bootstrap.Log("Loaded "+t.FullName);
                     }
-                } catch(Exception e) {Log(file+": "+e);}
+                } catch(Exception e) {Bootstrap.Log(file+": "+e);}
             }
             callback=Dispatch;
             if(Register(callback)!=1) throw new InvalidOperationException("Native registration failed");
-            Log("Ready: "+plugins.Count+" plugin(s)");return 0;
+            Bootstrap.Log("Ready: "+plugins.Count+" plugin(s)");return 0;
         }
         private static int Dispatch(uint client,string text) {
             try {
@@ -51,9 +66,9 @@ namespace FLHook.NET {
                 Player p=new Player(client);
                 foreach(Plugin plugin in plugins) {
                     try {if(plugin.OnCommand(p,cmd,args)) return 1;}
-                    catch(Exception e) {Log(plugin.GetType().FullName+": "+e);}
+                    catch(Exception e) {Bootstrap.Log(plugin.GetType().FullName+": "+e);}
                 }
-            } catch(Exception e) {Log(e.ToString());}
+            } catch(Exception e) {Bootstrap.Log(e.ToString());}
             return 0;
         }
     }
