@@ -54,7 +54,10 @@ namespace Audio {
 namespace SpaceObj {
 #define SUINT(name,v) __declspec(dllexport) int name(const unsigned& id,unsigned& out){out=v;return id==900?0:3;}
 #define SFLOAT(name,v) __declspec(dllexport) int name(const unsigned& id,float& out){out=v;return id==900?0:3;}
-    SUINT(GetArchetypeID,999) SUINT(GetCargoSpaceOccupied,15) SUINT(GetDockingTarget,901) SUINT(GetGoodID,555) SUINT(GetVoiceID,222)
+    SUINT(GetCargoSpaceOccupied,15) SUINT(GetDockingTarget,901) SUINT(GetVoiceID,222)
+    // Match the real binary: GetArchetypeID consumes a Good ID (not a live object ID).
+    __declspec(dllexport) int GetArchetypeID(const unsigned& good,unsigned& out){out=good==555?999:good==556?1001:0;return out?0:-2;}
+    __declspec(dllexport) int GetGoodID(const unsigned& object,unsigned& out){out=object==900?555:object==901?556:0;return out?0:-2;}
     SFLOAT(GetMass,250.5f) SFLOAT(GetRelativeHealth,fraction)
 #undef SUINT
 #undef SFLOAT
