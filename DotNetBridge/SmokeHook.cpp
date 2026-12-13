@@ -1,7 +1,7 @@
 #include "GameApi.h"
 #include <cwchar>
 #include <cstdarg>
-static bool apiPassed=false,replied=false, banned=false,reserved=false,npcDisabled=false;
+static bool extPassed=false, reloadOne=false,reloadTwo=false,apiPassed=false,replied=false, banned=false,reserved=false,npcDisabled=false;
 static unsigned playerCount=1,serverLoad=17;
 static int cash=123456,cargoCount=8;
 static float rep=0.25f;
@@ -10,6 +10,9 @@ __declspec(dllexport) void PrintUserCmdText(unsigned client,std::wstring format,
     va_list args;va_start(args,format);
     const wchar_t* value=va_arg(args,const wchar_t*);va_end(args);
     replied=replied||(client==42&&format==L"%ls"&&value&&wcscmp(value,L"C# plugin works! Client ID: 42")==0);
+    extPassed=extPassed||(value&&wcscmp(value,L"Extended tests passed")==0);
+    reloadOne=reloadOne||(value&&wcscmp(value,L"reload v1")==0);
+    reloadTwo=reloadTwo||(value&&wcscmp(value,L"reload v2")==0);
     apiPassed=apiPassed||(client==42&&format==L"%ls"&&value&&wcscmp(value,L"API tests passed")==0);
 }
 static bool Valid(unsigned id){return id==42;}
@@ -43,6 +46,10 @@ static bool CharMenu(unsigned){return false;}
 extern "C" __declspec(dllexport) int __cdecl BridgeSmokeMarker(){return 1;}
 extern "C" __declspec(dllexport) int __cdecl BridgeSmokeReplied(){return replied?1:0;}
 extern "C" __declspec(dllexport) int __cdecl BridgeSmokeApiPassed(){return apiPassed?1:0;}
+extern "C" __declspec(dllexport) int __cdecl BridgeSmokeExtendedPassed(){return extPassed?1:0;}
+extern "C" __declspec(dllexport) int __cdecl BridgeSmokeReloadOne(){return reloadOne?1:0;}
+extern "C" __declspec(dllexport) int __cdecl BridgeSmokeReloadTwo(){return reloadTwo?1:0;}
+extern "C" __declspec(dllexport) void __cdecl BridgeSmokeResetReload(){reloadOne=reloadTwo=false;}
 extern "C" __declspec(dllexport) FARPROC __cdecl BridgeSmokeResolve(unsigned ordinal) {
 #define F(n,f) case n:return reinterpret_cast<FARPROC>(&f)
     switch(ordinal) {
