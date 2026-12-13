@@ -1,6 +1,8 @@
 #include "GameApi.h"
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 int main(int argc,char** argv) {
     HMODULE hook=LoadLibraryW(L"FLHook.dll");
     HMODULE engine=LoadLibraryW(L"server.dll");
@@ -38,7 +40,37 @@ int main(int argc,char** argv) {
         if((int)h.eCallbackID==189)control=reinterpret_cast<ControlFn>(h.pFunc);
     }
     if(!update||!user||!launch||!cash||!death||!cashBefore||!damage||!time||!control||!login)return 5;
+    // The status table must appear automatically, without a console command.
+    DeleteFileA("console-output.txt");
     update();Sleep(160);update();
+    auto readText=[](const char* file)->std::string {
+        std::ifstream input(file,std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>());
+    };
+    std::string report=readText("console-output.txt");
+    if(report.find("FLHook.NET v0.3.3 | Generation 1")==std::string::npos||
+       report.find("Chat cmds  Timers  Status")==std::string::npos||
+       report.find("GetRep")==std::string::npos||
+       report.find("HelpExpanded")==std::string::npos||
+       report.find("MiscellaneousCommands")==std::string::npos||
+       report.find("TempBan")==std::string::npos||
+       report.find("WelcomePlugin")==std::string::npos||
+       report.find("  Total: ")==std::string::npos)return 38;
+    if(control(reinterpret_cast<void*>(2),L"cscommands"))return 39;
+    if(!control(reinterpret_cast<void*>(1),L"csplugins"))return 40;
+    Sleep(150);update();
+    std::string after=readText("console-output.txt");
+    if(after.size()<=report.size()||after.find("Chat cmds  Timers  Status",report.size())==std::string::npos)return 41;
+    if(!control(reinterpret_cast<void*>(1),L"cscommands"))return 42;
+    Sleep(150);update();
+    report=readText("console-output.txt");
+    if(report.find("Registered C# chat commands:",after.size())==std::string::npos||
+       report.find("    /rep",after.size())==std::string::npos||
+       report.find("    /refresh",after.size())==std::string::npos)return 43;
+    std::string status=readText("FLHook.NET\\PLUGINS_STATUS.txt");
+    if(status.find("Chat cmds  Timers  Status")==std::string::npos||
+       status.find("Registered C# chat commands:")==std::string::npos)return 44;
+    puts("PASS: automatic startup plugin table, csplugins and grouped cscommands output");
     launch(900,42);cash(-10,42);death(L"test death",77,42,43);
     if(user(42,L"/unhandled")||*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 6;
     if(!user(42,L"/cstest")||*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL)return 7;
