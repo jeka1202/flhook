@@ -133,6 +133,22 @@ static void TraceCommand(const char* stage,unsigned client,const std::wstring& t
         (unsigned)text.size(),utf8,result);
     Log(line);
 }
+// Cleanup even when an unmanaged exception unwinds through the CLR callback.
+// Do not resume game API calls after such a fault; require a server restart.
+static int CallManagedCommand(unsigned client,const wchar_t* command) {
+    int handled=0;
+    inCommand=true;activeClient=client;
+    __try {
+        handled=callback(client,command);
+    } __finally {
+        inCommand=false;activeClient=0;
+        if(AbnormalTermination()) {
+            InterlockedExchange(&state,-1);
+            OutputDebugStringA("FLHook.NET: command callback fault; bridge disabled until restart");
+        }
+    }
+    return handled;
+}
 static bool __cdecl OnUserCommand(unsigned int client,const std::wstring& command) {
     returncode=DEFAULT_RETURNCODE;
     if(command.empty() || command[0]!=L'/' || command.size()>4096)return false;
@@ -140,9 +156,8 @@ static bool __cdecl OnUserCommand(unsigned int client,const std::wstring& comman
     if(state!=2 || !callback || inCommand || GetCurrentThreadId()!=gameThread) {
         TraceCommand("blocked",client,command);return false;
     }
-    int handled=0; inCommand=true; activeClient=client;
-    try {handled=callback(client,command.c_str());} catch(...) {Log("Managed command callback failed");}
-    inCommand=false; activeClient=0;
+    int handled=0;
+    try {handled=CallManagedCommand(client,command.c_str());} catch(...) {Log("Managed command callback failed; restart server");}
     TraceCommand("return",client,command,handled);
     if(handled) {returncode=SKIPPLUGINS_NOFUNCTIONCALL;return true;}
     return false;
@@ -161,7 +176,7 @@ __declspec(dllexport) PLUGIN_INFO* Get_PluginInfo() {
     printFn=reinterpret_cast<PrintFn>(GetProcAddress(hook,BRIDGE_PRINT_EXPORT));
     if(!printFn) {Log("PrintUserCmdText export missing");return nullptr;}
     PLUGIN_INFO* p=new PLUGIN_INFO();
-    p->sName="FLHook.NET Bridge v0.2";p->sShortName="dotnet";
+    p->sName="FLHook.NET Bridge v0.2.1";p->sShortName="dotnet";
     p->bMayPause=false;p->bMayUnload=false;p->ePluginReturnCode=&returncode;
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUpdate,PLUGIN_HkIServerImpl_Update,0));
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUserCommand,PLUGIN_UserCmd_Process,0));
