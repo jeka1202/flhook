@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FLHook.NET")]
 namespace FLHook.NET {
     public abstract class Plugin {
         public virtual void OnLoad() {}
