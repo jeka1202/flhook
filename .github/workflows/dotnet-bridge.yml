@@ -1,7 +1,7 @@
-name: Warehouse.NET v0.3 categories and direct market
+name: Warehouse.NET native selected-item API
 on:
   push:
-    branches: [dotnet-warehouse-v03]
+    branches: [dotnet-warehouse-native-panes]
     paths:
       - 'DotNetBridge/**'
       - '.github/workflows/dotnet-bridge.yml'
@@ -22,6 +22,6 @@ jobs:
           call DotNetBridge\CI_BUILD.bat
       - uses: actions/upload-artifact@v4
         with:
-          name: Warehouse.NET-v0.3-x86
+          name: Warehouse.NET-native-selection-v0.3.1-x86
           path: DotNetBridge/dist/
           if-no-files-found: error
