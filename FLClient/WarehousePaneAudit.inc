@@ -223,6 +223,44 @@ static void ReportRows(const char* scope,void* root){
         for(auto fmt:formats){char name[40];sprintf_s(name,fmt,i);void* p=Child(root,name);if(p)LogLine(scope,p,1);}
     }
 }
+
+static void* FindDescendant(void* root,const char* name,unsigned depth,unsigned& budget){
+    if(!root||!budget||depth>7)return nullptr;
+    --budget;
+    if(Named(root,name))return root;
+    void* child=Read<void*>(root,0x0c);
+    for(unsigned i=0;child&&i<256&&budget;i++){
+        if(Read<void*>(child,4)!=root)break;
+        void* found=FindDescendant(child,name,depth+1,budget);
+        if(found)return found;
+        void* next=Read<void*>(child,8);if(next==child)break;child=next;
+    }
+    return nullptr;
+}
+// Warehouse rows are rendered in native inventory controls, not a new window.
+// Read-only until vanilla trade selection handlers can be safely isolated.
+static bool RenderStockInPane(void* pane){
+    if(!pane||busyRequest||!snapshotReported||rows.empty())return false;
+    unsigned budget=350;
+    void* anchor=FindDescendant(pane,"ItemName01",0,budget);
+    if(!anchor||Read<uintptr_t>(anchor,0)!=textTable)return false;
+    Vec origin=Read<Vec>(anchor,0xa8);
+    bool changed=false;
+    for(unsigned i=0;i<3;i++){
+        char key[32];sprintf_s(key,"FLCW_native_row%u",i);
+        std::wstring value;
+        if(i<rows.size())value=Short(rows[i].name,40)+L" x "+std::to_wstring(rows[i].qty);
+        void* label=Child(pane,key);
+        if(!label){
+            Vec pos={origin.x,origin.y-(float)i*0.105f,origin.z};
+            label=reinterpret_cast<TextFactory>(0x5a0e30)(
+                pane,key,"ItemName",pos,nullptr,1.25f,0.045f,1.0f,0,1,0,true);
+        }
+        if(label&&SetText(label,value.c_str()))changed=true;
+    }
+    return changed;
+}
+
 static void Inspect(void* self,unsigned context){
     if(!Visible(self))return;
     if(context==1){
@@ -257,6 +295,9 @@ static void Inspect(void* self,unsigned context){
         char line[160];sprintf_s(line,"WH2 result: rows=%u category=%d page=%d ticket=%s",(unsigned)rows.size(),category,page,ticket.empty()?"none":"present");Log(line);
         for(auto& r:rows){sprintf_s(line,"WH2 item id=%u quantity=%lld",r.arch,r.qty);Log(line);}
     }
+    // Dealer left = linked inventory; personal inventory = its own pane.
+    void* stockPane=context==1?Read<void*>(self,0x974):self;
+    if(!busyRequest&&snapshotReported&&stockPane)RenderStockInPane(stockPane);
     // Only read the cached selection populated by the original game; never
     // call the native selection resolver or fabricate a Good ID.
     unsigned sel=Read<unsigned>(self,0x3a4),item=0;
