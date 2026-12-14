@@ -155,7 +155,7 @@ namespace FLHook.NET {
         private static void WriteStatus() {
             try {
                 string nl=Environment.NewLine;
-                string status=nl+"FLHook.NET v0.4.2 | Generation "+generation+" | Auto reload: "+(autoReload?"ON":"OFF")+nl+
+                string status=nl+"FLHook.NET v0.5.0 | Generation "+generation+" | Auto reload: "+(autoReload?"ON":"OFF")+nl+
                     (active==null?"No active generation"+nl:active.PluginList())+
                     "  Experimental hooks: "+(subscriptions.Length==0?"none":String.Join(",",Array.ConvertAll(subscriptions,x=>x.ToString())))+nl+
                     "  cscommands - list commands | csreload - reload plugins"+nl+nl;
