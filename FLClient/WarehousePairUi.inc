@@ -130,292 +130,227 @@ static bool Begin(const std::wstring& args,bool act){
     notice=act?L"Processing transaction...":L"Loading...";return true;
 }
 
-/* WH2 paired view. All displayed goods are server snapshots; no game cargo
-   objects, prices, or native market entries are fabricated. */
-struct Pane {
-    std::wstring mode,ticket;
-    std::vector<Row> rows;
-    int page=1, count=0, limit=0;
-    bool more=false, pending=false, begun=false, ended=false;
+// Stock commodity trader integration, exact PE32 ABI.
+// No control factories, UI layout, cargo/market entries or client money writes.
+// 480432: NN_Dealer::calculateMax(GoodId, int& reason), __thiscall ret 8.
+// 482833: NN_Inventory::buySelected(quantity), __thiscall ret 4.
+// 483580: NN_Dealer::selectedGood() (the same resolver called by native buy).
+// common.dll Good2Arch converts the GoodId to the server's archetype ID.
+struct StockKey {
+    void* dealer=nullptr;
+    unsigned good=0,arch=0,baseId=0;
+    int price=0,cash=0;
+    bool Valid() const {return dealer&&good&&arch&&baseId&&price>0&&cash>=0;}
+    bool operator==(const StockKey& b) const {
+        return dealer==b.dealer&&good==b.good&&arch==b.arch&&baseId==b.baseId&&price==b.price&&cash==b.cash;
+    }
 };
-struct Pair {
-    Pane sides[2];
-    unsigned baseId=0;
-    int cash=0;
-    std::wstring baseName,hold;
-    bool begun=false, valid=false;
-};
-static Pair shown, incomingPair;
-// A native merchant click is resolved through the existing server select API.
-// Never use a guessed price or the original cargo-limited quantity.
-struct NativeQuote {
-    std::wstring mode,ticket;
-    Row row;
-    unsigned arch=0;
+struct StockQuote {
+    StockKey key;
+    std::wstring token;
     int limit=0;
-    bool begun=false,gotRow=false,valid=false;
+    long long qty=0;
+    bool begun=false,row=false,valid=false;
+    ULONGLONG when=0;
 };
-static NativeQuote quote;
-static bool quoteRequest=false, nativeClickPending=false;
-static int quoteSide=-1;
-static unsigned clickedIndex=0xffffffffu;
-static unsigned previousNativeArch=0;
-static void ClearQuote(){quote=NativeQuote();quoteRequest=false;quoteSide=-1;}
-static int context=0, pages2[2]={1,1}, chosenSide=-1, chosenRow=-1;
-static bool uiReady=false, needRefresh=false, transactionUnknown=false;
-static ULONGLONG nextRequest=0, shownAt=0;
-static void* ownerRoot=nullptr;
-static std::wstring ContextName(){return context==1?L"trade":L"inventory";}
-static bool IsVisible(void* p){return p&&(Read<unsigned char>(p,0x6c)&3)==3;}
-static bool PaneMatches(const std::vector<std::wstring>& a,int side){
-    return a[3]==(context==1?(side==0?L"sell":L"shop"):(side==0?L"cargo":L"local"));
+using NativeMax=int(__thiscall*)(void*,unsigned,int*);
+using NativeBuy=void(__thiscall*)(void*,unsigned);
+using NativeSelected=unsigned(__thiscall*)(void*);
+using NativePrice=int(__thiscall*)(void*,unsigned);
+using Good2ArchFn=unsigned(__cdecl*)(unsigned);
+static StockKey wanted,requested;
+static StockQuote offer;
+static void* updatingDealer=nullptr;
+static void* previousDealer=nullptr;
+static ULONGLONG lastDealerTick=0,nextSend=0;
+static bool uncertain=false;
+static int lastReportedMax=-1;
+static bool Root(void* p){
+    return p&&Read<uintptr_t>(p,0)==dealerTable&&Named(p,"NN_Dealer");
 }
-static void ClearSelection(){chosenSide=chosenRow=-1;amount=1;ClearQuote();}
-static void Invalidate(){shown.valid=false;shown.sides[0].ticket.clear();shown.sides[1].ticket.clear();ClearSelection();}
-static void RefreshPair(){
-    if(busyRequest||GetTickCount64()<nextRequest)return;
-    incomingPair=Pair();Invalidate();
-    needRefresh=false;
-    nextRequest=GetTickCount64()+150;
-    Begin(L"pair "+ContextName()+L" "+std::to_wstring(category)+L" "+std::to_wstring(pages2[0])+L" "+std::to_wstring(pages2[1]),false);
+static bool StockMode(void* p){
+    // Mode 1 is the commodity-trader branch. Equipment (3), sell (2),
+    // standalone inventory and space remain original, without this hook.
+    return Root(p)&&Read<unsigned>(p,0x978)==1&&
+      (Read<unsigned char>(p,0x6c)&1)!=0&&Read<unsigned>(p,0x3a4)!=0xffffffffu;
 }
-static bool RequestQuote(int side,unsigned arch){
-    if(context!=1||!arch||busyRequest||GetTickCount64()<nextRequest)return false;
-    ClearQuote();
-    quoteSide=side;quote.arch=arch;quote.mode=side?L"shop":L"sell";
-    quoteRequest=true;amount=1;
-    // A select request revokes the previous pair tickets on the server.
-    shown.sides[0].ticket.clear();shown.sides[1].ticket.clear();
-    nextRequest=GetTickCount64()+150;
-    if(!Begin(L"select "+quote.mode+L" "+std::to_wstring(arch),false)){
-        ClearQuote();return false;
-    }
-    return true;
+static StockKey MakeKey(void* p,unsigned good){
+    StockKey k;
+    if(!good||!StockMode(p))return k;
+    void* linked=Read<void*>(p,0x974);
+    if(!linked||Read<uintptr_t>(linked,0)!=inventoryTable||Read<void*>(linked,0x360)!=p)return k;
+    HMODULE common=GetModuleHandleW(L"common.dll");
+    auto convert=common?Export<Good2ArchFn>(common,"?Good2Arch@@YAII@Z"):nullptr;
+    if(!convert||reinterpret_cast<uintptr_t>(convert)!=*reinterpret_cast<uintptr_t*>(0x5c6360))return k;
+    k.dealer=p;k.good=good;k.arch=convert(good);
+    k.baseId=*reinterpret_cast<const unsigned*>(0x66873c);
+    k.price=reinterpret_cast<NativePrice>(0x47f040)(p,good);
+    k.cash=*reinterpret_cast<const int*>(0x673364);
+    if(!k.Valid())return StockKey();
+    return k;
 }
-static bool AcceptQuote(const std::vector<std::wstring>& a){
-    long long cat,p,b,n,m,pending,lim,cash,idx,arch,qty,price;
-    if(a[2]==L"BEGIN"){
-        if(quote.begun||a.size()!=13||a[3]!=quote.mode||
-           !Num(a[4],4,cat)||!Num(a[5],1,p)||p!=1||
-           !Num(a[6],0xffffffffLL,b)||b!=shown.baseId||
-           !Hex(a[7])||!Num(a[8],1,n)||n!=1||
-           !Num(a[9],1,m)||m||!Num(a[10],1,pending)||pending||
-           !Num(a[11],100000,lim)||!lim||
-           !Num(a[12],2147483647LL,cash))return false;
-        quote.ticket=a[7];quote.limit=(int)lim;quote.begun=true;return true;
-    }
-    if(a[2]==L"ROW"){
-        if(a.size()!=8||!quote.begun||quote.gotRow||
-           !Num(a[3],0,idx)||!Num(a[4],0xffffffffLL,arch)||arch!=quote.arch||
-           !Num(a[5],(std::numeric_limits<long long>::max)(),qty)||qty<=0||
-           !Num(a[6],2147483647LL,price)||price<=0)return false;
-        quote.row.arch=(unsigned)arch;quote.row.qty=qty;quote.row.price=(int)price;
-        quote.row.name=Short(Decode(a[7]),45);quote.gotRow=true;return true;
-    }
-    if(a[2]==L"END"){
-        if(a.size()!=4||!quote.gotRow||!Num(a[3],1,n)||n!=1)return false;
-        quote.valid=true;quoteRequest=false;chosenSide=quoteSide;chosenRow=0;amount=1;
-        shownAt=GetTickCount64();notice=L"Check selected item and quantity";
-        CloseRequest();Log("WH2 native merchant/warehouse selection accepted.");return true;
-    }
-    return false;
+static int QuotedLimit(const StockQuote& q,const StockKey& k,ULONGLONG now){
+    if(!q.valid||!k.Valid()||!(q.key==k)||q.token.empty()||now-q.when>=105000)return 0;
+    return (int)(std::min<long long>)((std::min<long long>)(q.limit,q.qty),k.cash/k.price);
 }
-static bool AcceptFrame(const std::wstring& s){
-    auto a=Split(s);
+static void DropOffer(){offer=StockQuote();lastReportedMax=-1;}
+static void LogKey(const char* tag,const StockKey& k,int n){
+    char s[200]={};sprintf_s(s,"%s good=%u arch=%u base=%u price=%d cash=%d quantity=%d",tag,k.good,k.arch,k.baseId,k.price,k.cash,n);Log(s);
+}
+static void LogReply(const wchar_t* prefix,const std::wstring& msg){
+    std::wstring line=std::wstring(prefix)+msg;
+    char buf[900]={};int n=WideCharToMultiByte(CP_UTF8,0,line.c_str(),-1,buf,sizeof(buf),nullptr,nullptr);
+    if(n>0)Log(buf);
+}
+static bool ParseStock(const std::vector<std::wstring>& a){
     if(a.size()<3||a[0]!=L"WH2"||a[1]!=request)return true;
     if(a[2]==L"OK"||a[2]==L"ERROR"){
         if(a.size()!=4)return false;
-        const bool wasAction=actionRequest,wasQuote=quoteRequest;
-        notice=Short(Decode(a[3]),110);
-        CloseRequest();
-        if(wasQuote){ClearSelection();return true;}
-        Invalidate();
-        if(wasAction){needRefresh=true;nextRequest=GetTickCount64()+200;}
-        else {uiReady=false;needRefresh=false;}
+        bool wasAction=actionRequest;
+        LogReply(wasAction?L"Stock purchase result: ":L"Stock quote rejected: ",Decode(a[3]));
+        CloseRequest();DropOffer();nextSend=GetTickCount64()+(wasAction?300:2500);
         return true;
     }
     if(actionRequest)return false;
-    if(quoteRequest)return AcceptQuote(a);
-    long long c,l,r,b,cash,n,m,p,lim,idx,arch,qty,price;
-    Pair& q=incomingPair;
-    if(a[2]==L"PAIR"){
-        if(q.begun||a.size()!=11||a[3]!=ContextName()||
-          !Num(a[4],4,c)||c!=category||!Num(a[5],100000,l)||l!=pages2[0]||
-          !Num(a[6],100000,r)||r!=pages2[1]||!Num(a[7],0xffffffffLL,b)||!b||
-          !Num(a[10],2147483647LL,cash))return false;
-        long long holdValue=0;
-        if(a[9]!=L"-"&&!Num(a[9],1000000000000LL,holdValue))return false;
-        q.begun=true;q.baseId=(unsigned)b;q.baseName=Short(Decode(a[8]),55);
-        q.hold=a[9]==L"-"?L"?":std::to_wstring(holdValue/1000)+L"."+std::to_wstring((holdValue%1000)/100);
-        q.cash=(int)cash;return true;
-    }
-    if(!q.begun)return false;
-    int side=q.sides[0].ended?1:0;
-    Pane& t=q.sides[side];
+    long long cat,p,b,n,m,pending,lim,cash,idx,arch,qty,price;
     if(a[2]==L"BEGIN"){
-        if(a.size()!=13||t.begun||!PaneMatches(a,side)||
-           !Num(a[4],4,c)||c!=category||!Num(a[5],100000,p)||p!=pages2[side]||
-           !Num(a[6],0xffffffffLL,b)||b!=q.baseId||(a[7]!=L"-"&&!Hex(a[7]))||
-           !Num(a[8],5,n)||!Num(a[9],1,m)||!Num(a[10],1,l)||
-           !Num(a[11],100000,lim)||!lim||!Num(a[12],2147483647LL,cash)||cash!=q.cash)return false;
-        t.mode=a[3];t.ticket=a[7]==L"-"?L"":a[7];t.page=(int)p;t.count=(int)n;
-        t.more=m!=0;t.pending=l!=0;t.limit=(int)lim;t.begun=true;return true;
+        if(offer.begun||a.size()!=13||a[3]!=L"shop"||
+           !Num(a[4],0,cat)||!Num(a[5],1,p)||p!=1||
+           !Num(a[6],0xffffffffLL,b)||b!=requested.baseId||
+           !Hex(a[7])||!Num(a[8],1,n)||n!=1||
+           !Num(a[9],1,m)||m||!Num(a[10],1,pending)||pending||
+           !Num(a[11],100000,lim)||!lim||
+           !Num(a[12],2147483647LL,cash)||cash!=requested.cash)return false;
+        offer.key=requested;offer.token=a[7];offer.limit=(int)lim;offer.begun=true;return true;
     }
     if(a[2]==L"ROW"){
-        if(a.size()!=8||!t.begun||t.ended||t.rows.size()>=(size_t)t.count||
-           !Num(a[3],4,idx)||idx!=(long long)t.rows.size()||
-           !Num(a[4],0xffffffffLL,arch)||!arch||
-           !Num(a[5],(std::numeric_limits<long long>::max)(),qty)||
-           !Num(a[6],2147483647LL,price))return false;
-        for(auto& item:t.rows)if(item.arch==(unsigned)arch)return false;
-        Row item;item.arch=(unsigned)arch;item.qty=qty;item.price=(int)price;item.name=Short(Decode(a[7]),45);
-        t.rows.push_back(item);return true;
+        if(a.size()!=8||!offer.begun||offer.row||
+           !Num(a[3],0,idx)||!Num(a[4],0xffffffffLL,arch)||arch!=requested.arch||
+           !Num(a[5],100000,qty)||qty<=0||
+           !Num(a[6],2147483647LL,price)||price!=requested.price)return false;
+        if(qty>offer.limit||qty>requested.cash/requested.price)return false;
+        offer.qty=qty;offer.row=true;return true;
     }
     if(a[2]==L"END"){
-        if(a.size()!=4||!t.begun||t.ended||!Num(a[3],5,n)||n!=t.count||n!=(long long)t.rows.size())return false;
-        t.ended=true;return true;
-    }
-    if(a[2]==L"PAIR_END"){
-        if(a.size()!=3||!q.sides[0].ended||!q.sides[1].ended)return false;
-        shown=q;shown.valid=true;shownAt=GetTickCount64();uiReady=true;transactionUnknown=false;
-        ClearSelection();notice=L"Select an item and quantity";CloseRequest();Log("WH2 paired snapshot accepted.");return true;
+        if(a.size()!=4||!offer.begun||!offer.row||!Num(a[3],1,n)||n!=1)return false;
+        offer.valid=true;offer.when=GetTickCount64();
+        LogKey("Stock quote accepted",offer.key,QuotedLimit(offer,offer.key,offer.when));
+        CloseRequest();return true;
     }
     return false;
 }
-static void ProcessPair(){
-    std::vector<std::wstring> local;
-    {Lock guard;local.swap(inbox);}
-    for(auto& s:local){
+static void ProcessStock(){
+    std::vector<std::wstring> frames;
+    {Lock guard;frames.swap(inbox);}
+    for(auto& s:frames){
         if(!busyRequest)break;
-        if(!AcceptFrame(s)){CloseRequest();Invalidate();notice=L"Invalid server response - refresh";break;}
+        if(!ParseStock(Split(s))){
+            if(actionRequest)uncertain=true;
+            CloseRequest();DropOffer();nextSend=GetTickCount64()+2500;
+            Log("Invalid stock WH2 response; no purchase retry.");break;
+        }
     }
     if(busyRequest&&GetTickCount64()-requestTime>8000){
-        const bool wasAction=actionRequest;CloseRequest();Invalidate();
-        transactionUnknown=wasAction;
-        notice=wasAction?L"No confirmation. Refresh before another operation.":L"Warehouse unavailable";
-        if(!uiReady)needRefresh=false;
-    }
-    if(shown.valid&&GetTickCount64()-shownAt>110000){Invalidate();notice=L"Selection expired - refresh";}
-    if(needRefresh&&!busyRequest)RefreshPair();
-}
-static long long Limit(){
-    if(!shown.valid||chosenSide<0||chosenSide>1||chosenRow<0)return 0;
-    if(context==1)return quote.valid&&!quote.ticket.empty()?(std::min<long long>)(quote.limit,quote.row.qty):0;
-    Pane& t=shown.sides[chosenSide];
-    if(t.pending||t.ticket.empty()||chosenRow>=(int)t.rows.size())return 0;
-    Row& r=t.rows[chosenRow];
-    if(context==1&&r.price<=0)return 0;
-    return (std::min<long long>)(t.limit,r.qty);
-}
-static void CommitAction(){
-    if(busyRequest||transactionUnknown||Limit()<amount||amount<1)return;
-    Pane& t=shown.sides[chosenSide];
-    std::wstring args;
-    if(context==1)args=L"act "+quote.ticket+L" "+std::to_wstring(quote.row.arch)+L" "+std::to_wstring(amount);
-    else args=L"act "+t.ticket+L" "+std::to_wstring(t.rows[chosenRow].arch)+L" "+std::to_wstring(amount);
-    Invalidate();nextRequest=GetTickCount64()+200;
-    if(!Begin(args,true)){transactionUnknown=true;notice=L"Connection unavailable. Refresh.";}
-}
-
-// Stock mode: preserve ALL original windows, labels, controls, item models,
-// icons, quantities, scrollbars, input handlers, and layout. No factories,
-// visibility writes, synthetic rows, custom labels, or custom buy controls.
-// Server's existing verified automatic purchase-to-warehouse path remains.
-// Slider range and direct purchase interception require the actual PE32 ABI;
-// do NOT write a guessed member or send an alternate purchase from this probe.
-static const char* NativeName(void* p){return reinterpret_cast<const char*>(p)+0x18;}
-static bool NativeVisible(void* p){return p&&(Read<unsigned char>(p,0x6c)&3)==3;}
-static bool NativeDealer(void* p){
-    return p&&Read<uintptr_t>(p,0)==dealerTable&&Named(p,"NN_Dealer");
-}
-static void* lastDealer=nullptr;
-static ULONGLONG lastSeen=0;
-static unsigned lastSel=0xffffffffu,lastArch=0;
-static void RecordControl(void* p,unsigned depth,unsigned& budget){
-    if(!p||!budget||depth>7)return;
-    --budget;
-    char name[65]={};const char* src=NativeName(p);
-    for(unsigned i=0;i<64&&src[i];i++){unsigned char ch=src[i];name[i]=(ch>=32&&ch<127)?(char)ch:'?';}
-    Vec pos=Read<Vec>(p,0xa8);
-    char line[256]={};
-    sprintf_s(line,"stock-control depth=%u name=%s vt=%08x flags=%02x pos=(%.4f,%.4f,%.4f)",
-       depth,name,(unsigned)Read<uintptr_t>(p,0),Read<unsigned char>(p,0x6c),pos.x,pos.y,pos.z);
-    Log(line);
-    void* child=Read<void*>(p,0x0c);
-    for(unsigned i=0;child&&budget&&i<256;i++){
-        if(Read<void*>(child,4)!=p)break;
-        RecordControl(child,depth+1,budget);
-        void* next=Read<void*>(child,8);if(next==child)break;child=next;
+        if(actionRequest)uncertain=true;
+        CloseRequest();DropOffer();nextSend=GetTickCount64()+3000;
+        Log(uncertain?"Purchase confirmation missing; restart after checking /wh list.":"Stock quote timed out.");
     }
 }
-static void ObserveStockDealer(void* self){
-    if(!NativeDealer(self)||!NativeVisible(self)){
-        if(lastDealer==self){lastDealer=nullptr;lastSel=0xffffffffu;lastArch=0;}
-        return;
-    }
+static void ScheduleStock(){
+    if(!wanted.Valid()||busyRequest||uncertain||GetTickCount64()<nextSend)return;
+    if(QuotedLimit(offer,wanted,GetTickCount64())>0)return;
+    DropOffer();requested=wanted;nextSend=GetTickCount64()+250;
+    if(Begin(L"select shop "+std::to_wstring(requested.arch),false))LogKey("Stock quote requested",requested,0);
+    else nextSend=GetTickCount64()+3000;
+}
+static int ComputeStockMax(void* self,unsigned good,int* reason,int original){
+    if(fault||!reason||updatingDealer!=self)return original;
+    StockKey k=MakeKey(self,good);
+    if(!k.Valid())return original;
+    wanted=k;
+    // Keep all original error paths except hold/cash-limited calculations.
+    // The original caller still performs its own rank/reputation/filter checks.
+    if(*reason!=0&&*reason!=1&&*reason!=2)return original;
+    int n=!busyRequest&&!uncertain?QuotedLimit(offer,k,GetTickCount64()):0;
+    if(n<=0)return original;
+    *reason=0;
+    if(n!=lastReportedMax){LogKey("Native slider maximum",k,n);lastReportedMax=n;}
+    return n;
+}
+int __fastcall StockMaxHook(void* self,void*,unsigned good,int* reason){
+    int n=reinterpret_cast<NativeMax>(0x4837a0)(self,good,reason);
+    __try{return ComputeStockMax(self,good,reason,n);}
+    __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock max hook exception; warehouse purchase disabled.");return n;}
+}
+static bool TargetPurchase(void* inv){
+    if(!inv||Read<uintptr_t>(inv,0)!=inventoryTable)return false;
+    void* p=Read<void*>(inv,0x360);
+    return StockMode(p)&&Read<void*>(p,0x974)==inv;
+}
+// Only this call site is hooked. All sell and noncommodity calls are stock.
+// For a targeted purchase NEVER call the original routine after sending (or
+// failing to send) WH2: it would debit cash/add cargo a second time.
+static bool RoutePurchase(void* inv,unsigned n){
+    if(!TargetPurchase(inv))return false;
+    if(fault||busyRequest||uncertain||!n){Log("Stock buy blocked: no fresh authorization or action pending.");return true;}
+    void* p=Read<void*>(inv,0x360);
+    unsigned good=reinterpret_cast<NativeSelected>(0x483580)(p);
+    StockKey k=MakeKey(p,good);
+    int max=QuotedLimit(offer,k,GetTickCount64());
+    if(max<=0||n>(unsigned)max){LogKey("Stock buy blocked: quote missing or amount changed",k,(int)n);return true;}
+    std::wstring args=L"act "+offer.token+L" "+std::to_wstring(k.arch)+L" "+std::to_wstring(n);
+    DropOffer();nextSend=GetTickCount64()+300;
+    if(!Begin(args,true)){
+        uncertain=true;Log("Stock buy send failed; verify stock before restarting.");
+    }else LogKey("Native BUY redirected to warehouse",k,(int)n);
+    return true;
+}
+void __fastcall StockBuyHook(void* self,void*,unsigned n){
+    bool handled=true;
+    __try{handled=RoutePurchase(self,n);}
+    __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock buy hook exception; native purchase suppressed.");}
+    if(!handled)reinterpret_cast<NativeBuy>(0x47eab0)(self,n);
+}
+static void BeforeStock(void* self){
+    ProcessStock();
     ULONGLONG now=GetTickCount64();
-    bool fresh=lastDealer!=self||now-lastSeen>1500;
-    lastDealer=self;lastSeen=now;
-    unsigned sel=Read<unsigned>(self,0x3a4),candidate=0;
-    void* item=Read<void*>(self,0x4f4);
-    if(sel!=0xffffffffu&&item)candidate=Read<unsigned>(item,4);
-    if(fresh||sel!=lastSel||candidate!=lastArch){
-        char line[160]={};
-        sprintf_s(line,"stock-selection index=%u candidate=%u (not a validated good ID)",sel,candidate);
-        Log(line);lastSel=sel;lastArch=candidate;
-        unsigned budget=360;RecordControl(self,0,budget);
-        void* inv=Read<void*>(self,0x974);
-        if(inv&&Read<uintptr_t>(inv,0)==inventoryTable&&Read<void*>(inv,0x360)==self){
-            Log("stock linked inventory");budget=180;RecordControl(inv,0,budget);
-        }
+    if(previousDealer!=self||now-lastDealerTick>2000){
+        if(!busyRequest)DropOffer();
+        previousDealer=self;lastReportedMax=-1;
     }
+    lastDealerTick=now;
+    wanted=StockKey();updatingDealer=self;
+}
+static void AfterStock(){
+    updatingDealer=nullptr;
+    if(!wanted.Valid()){if(!busyRequest)DropOffer();return;}
+    ScheduleStock();
 }
 void __fastcall DealerUpdate(void* self,void*){
-    reinterpret_cast<Method>(dealerUpdate)(self);
-    if(fault)return;
-    __try{ObserveStockDealer(self);}
-    __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock trace disabled after exception; UI untouched.");}
-}
-void __fastcall InventoryUpdate(void* self,void*){
-    reinterpret_cast<Method>(inventoryUpdate)(self);
-}
-static void ObserveStockClick(void* self){
-    if(!self||Read<uintptr_t>(self,0)!=buttonTable)return;
-    void* p=Read<void*>(self,4);
-    for(unsigned depth=0;p&&depth<8;depth++){
-        if(NativeDealer(p)){
-            char line[160]={};
-            sprintf_s(line,"stock-click name=%.64s selection=%u",NativeName(self),Read<unsigned>(p,0x3a4));
-            Log(line);return;
-        }
-        void* next=Read<void*>(p,4);if(next==p)break;p=next;
-    }
-}
-void __fastcall ButtonExecute(void* self,void*){
     if(!fault){
-        __try{ObserveStockClick(self);}
-        __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock click trace disabled after exception.");}
+        __try{BeforeStock(self);}
+        __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock update pre-hook exception.");}
     }
-    // Always call the exact original method; never swallow or redirect a click.
-    reinterpret_cast<Method>(buttonExecute)(self);
+    reinterpret_cast<Method>(dealerUpdate)(self);
+    if(!fault){
+        __try{AfterStock();}
+        __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock update post-hook exception.");}
+    }else updatingDealer=nullptr;
 }
 static int PairTest(){
     const std::wstring id=L"0123456789abcdef0123456789abcdef",p=L"WH2|"+id+L"|";
-    context=1;category=2;pages2[0]=pages2[1]=1;request=id;busyRequest=true;actionRequest=false;
-    incomingPair=Pair();shown=Pair();uiReady=false;
-    std::vector<std::wstring> f={
-        p+L"PAIR|trade|2|1|1|12|QmFzZQ==|12000|123456",
-        p+L"BEGIN|sell|2|1|12|"+id+L"|1|0|0|100000|123456",
-        p+L"ROW|0|1007|25|5|U2hpZWxk",p+L"END|1",
-        p+L"BEGIN|shop|2|1|12|"+id+L"|1|0|0|100000|123456",
-        p+L"ROW|0|1008|40|20|R3Vu",p+L"END|1",p+L"PAIR_END"};
-    for(size_t i=0;i<f.size()-1;i++){if(!AcceptFrame(f[i])||shown.valid)return 0;}
-    if(!AcceptFrame(f.back())||!shown.valid||shown.sides[0].rows.size()!=1||shown.sides[1].rows.size()!=1)return 0;
-    quoteRequest=true;quoteSide=1;quote.arch=1008;quote.mode=L"shop";request=id;busyRequest=true;actionRequest=false;
-    if(!AcceptFrame(p+L"BEGIN|shop|2|1|12|"+id+L"|1|0|0|100000|123456"))return 0;
-    if(!AcceptFrame(p+L"ROW|0|1008|40|20|R3Vu")||quote.valid)return 0;
-    if(!AcceptFrame(p+L"END|1")||Limit()!=40)return 0;
-    Invalidate();request=id;busyRequest=true;actionRequest=false;incomingPair=Pair();
-    if(!AcceptFrame(f[0])||AcceptFrame(p+L"PAIR_END")||shown.valid)return 0;
-    CloseRequest();uiReady=false;return 1;
+    StockKey k;k.dealer=reinterpret_cast<void*>(1);k.good=101;k.arch=1007;k.baseId=12;k.cash=2684;k.price=66;
+    requested=k;request=id;busyRequest=true;actionRequest=false;DropOffer();
+    auto feed=[&](const std::wstring& s){return ParseStock(Split(p+s));};
+    if(!feed(L"BEGIN|shop|0|1|12|"+id+L"|1|0|0|100000|2684"))return 0;
+    if(!feed(L"ROW|0|1007|40|66|R29vZHM=")||offer.valid)return 0;
+    if(!feed(L"END|1")||QuotedLimit(offer,k,offer.when)!=40)return 0;
+    StockKey other=k;other.arch=1008;
+    if(QuotedLimit(offer,other,offer.when)!=0||QuotedLimit(offer,k,offer.when+105000)!=0)return 0;
+    other=k;other.cash=1;if(QuotedLimit(offer,other,offer.when)!=0)return 0;
+    request=id;busyRequest=true;actionRequest=false;DropOffer();
+    if(!feed(L"BEGIN|shop|0|1|12|"+id+L"|1|0|0|100000|2684"))return 0;
+    if(feed(L"ROW|0|1008|40|66|R29vZHM=")||offer.valid)return 0;
+    if(feed(L"END|1")||offer.valid)return 0;
+    CloseRequest();DropOffer();return 1;
 }
