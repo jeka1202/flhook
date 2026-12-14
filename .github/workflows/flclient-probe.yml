@@ -1,0 +1,40 @@
+name: FLClient.NET native probe
+on:
+  push:
+    branches: [flclient-native-probe-v01]
+    paths:
+      - 'FLClient/**'
+      - '.github/workflows/flclient-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build x86 and validate unsupported host
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property InstallationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x86
+          if errorlevel 1 exit /b 1
+          cd FLClient
+          mkdir dist
+          cl /nologo /LD /O2 /MT /EHsc /D_WIN32_WINNT=0x0601 NativeProbe.cpp /link /MACHINE:X86 /SUBSYSTEM:WINDOWS,6.01 /OUT:dist\FLClientProbe.dll || exit /b 1
+          dumpbin /headers dist\FLClientProbe.dll | findstr /C:"14C machine (x86)" || exit /b 1
+          cl /nologo /MT /EHsc ProbeHost.cpp /link /MACHINE:X86 /SUBSYSTEM:CONSOLE,6.01 /OUT:dist\ProbeHost.exe || exit /b 1
+          pushd dist
+          ProbeHost.exe || exit /b 1
+          del ProbeHost.exe
+          popd
+          copy /Y INSTALL_PROBE.ps1 dist\ || exit /b 1
+          copy /Y INSTALL_PROBE.bat dist\ || exit /b 1
+          copy /Y REMOVE_PROBE.bat dist\ || exit /b 1
+          copy /Y README.md dist\ || exit /b 1
+          copy /Y NativeProbe.cpp dist\ || exit /b 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FLClient.NET-native-probe-v0.1-x86
+          path: FLClient/dist/
+          if-no-files-found: error
