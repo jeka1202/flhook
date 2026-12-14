@@ -510,6 +510,37 @@ public sealed class Warehouse : Plugin {
         }
         Frame2(p,req,"END",Number(rows.Count));
     }
+    // Exact selection from the vanilla item list, not a replacement merchant.
+    // The request carries only an archetype ID; the server determines the
+    // current base, available quantity, offer, price and category independently.
+    private void Select2(Player p,string req,string owner,string mode,uint arch){
+        pages.Remove(p.Id);uiTickets.Remove(p.Id);LoadCatalog();
+        string name;uint sys,b=Docked(p,out name,out sys);
+        int cat=Category(arch);
+        if(cat<0||Archetypes.FromGood(arch)!=arch)throw new InvalidOperationException("Unsupported selected item");
+        if(store.HasPending(owner)||!Industry.Available)throw new InvalidOperationException("Warehouse unavailable or pending operation");
+        long qty;int price=0;
+        if(mode=="shop"){
+            Dictionary<uint,Offer> offers;Offer o;
+            if(!markets.TryGetValue(b,out offers)||!offers.TryGetValue(arch,out o)||o.Category!=cat)
+                throw new InvalidOperationException("Item is not sold at this base");
+            price=Price(p,b,o);
+            if(price<=0)throw new InvalidOperationException("Offer unavailable");
+            qty=Math.Min(maximum,p.Cash/price);
+        }else if(mode=="cargo"){
+            qty=Count(p.Cargo,arch);
+        }else if(mode=="local"){
+            qty=store.Quantity(owner,b,arch);
+        }else throw new InvalidOperationException("Unknown selection source");
+        if(qty<=0)throw new InvalidOperationException("No available quantity");
+        var row=new WarehouseLine{BaseId=b,SystemId=sys,ArchetypeId=arch,Nickname=Label(arch),BaseName=name,Category=cat,Quantity=qty};
+        var t=new UiPage{Ticket=Guid.NewGuid().ToString("N"),Owner=owner,Character=p.Name,Base=b,Mode=mode,Expires=uiClock.ElapsedMilliseconds+120000};
+        t.Rows[arch]=row;if(mode=="shop")t.Prices[arch]=price;
+        pages[p.Id]=t;
+        Frame2(p,req,"BEGIN",mode,Number(cat),"1",Number(b),t.Ticket,"1","0","0",Number(maximum),Number(p.Cash));
+        Frame2(p,req,"ROW","0",Number(arch),Number(qty),Number(price),Enc(DisplayName(arch,row.Nickname)));
+        Frame2(p,req,"END","1");
+    }
     [Command("whui2")]
     public void Ui2(Player p,string args){
         if(!uiEnabled||!enabled||store==null)return;
@@ -523,6 +554,9 @@ public sealed class Warehouse : Plugin {
             uiLast[p.Id]=now;string owner=WarehouseStore.OwnerKey(p);
             if(a[1]=="page"&&a.Length==5){
                 Snapshot2(p,req,owner,a[2],IndustryData.Int(a[3],0,4),IndustryData.Int(a[4],1,100000));return;
+            }
+            if(a[1]=="select"&&a.Length==4){
+                Select2(p,req,owner,a[2],Id(a[3]));return;
             }
             if(a[1]=="act"&&a.Length==5){
                 UiPage t;WarehouseLine r;
