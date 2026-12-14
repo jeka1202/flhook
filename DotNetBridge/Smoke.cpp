@@ -283,6 +283,37 @@ int main(int argc,char** argv) {
     before=kicks();login(account,42);
     if(kicks()!=before||*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 37;
     puts("PASS: four stock C# plugins, account login enforcement, local-only admin and offline save refresh");
+    auto whMode=reinterpret_cast<void(__cdecl*)(int)>(GetProcAddress(hook,"BridgeWarehouseMode"));
+    auto whCount=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeWarehouseCount"));
+    auto whFail=reinterpret_cast<void(__cdecl*)()>(GetProcAddress(hook,"BridgeWarehouseFail"));
+    auto whHold=reinterpret_cast<void(__cdecl*)(float)>(GetProcAddress(engine,"BridgeFixtureHold"));
+    if(!whMode||!whCount||!whFail||!whHold)return 100;
+    whMode(1);location(12,77);
+    if(argc==1){
+        if(!user(42,L"/wh put fixture_ore 12")||whCount()!=8)return 101;
+        whHold(0);
+        if(!user(42,L"/wh get fixture_ore 5")||whCount()!=8)return 102;
+        whHold(50);whMode(2);
+        if(!user(42,L"/wh get fixture_ore 5")||whCount()!=13)return 103;
+        location(13,78);
+        if(!user(42,L"/wh get fixture_ore 1")||whCount()!=13)return 104;
+        if(!user(42,L"/wh put fixture_ore 3")||whCount()!=10)return 105;
+        location(0,77);
+        if(!user(42,L"/wh assets")||!user(42,L"/wh put fixture_ore 1")||whCount()!=10)return 106;
+        location(12,77);
+        if(!user(42,L"/wh get fixture_ore 8")||whCount()!=10)return 107;
+        if(!user(42,L"/wh put fixture_ore 0")||whCount()!=10)return 108;
+        whFail();
+        if(!user(42,L"/wh put fixture_ore 1")||whCount()!=9)return 109;
+        if(!user(42,L"/wh get fixture_ore 1")||whCount()!=9)return 110;
+        puts("PASS: Warehouse deposits/withdrawals, local base isolation, cargo capacity, plain/FLS1 verification, durable failure lock");
+    }else{
+        if(!user(42,L"/wh get fixture_ore 1")||whCount()!=20)return 111;
+        puts("PASS: Warehouse unresolved transfer persists across process restart");
+    }
+    if(!user(42,L"/wh pending")||control(reinterpret_cast<void*>(2),L"cswarehousepending")||
+       !control(reinterpret_cast<void*>(1),L"cswarehousepending"))return 112;
+    if(readText("console-output.txt").find("Prepared warehouse transfers: 1")==std::string::npos)return 113;
     puts("PASS: CLR, source compiler, commands, 100 API operations, event and cancellation tests, timers, server-thread queue");
     return 0;
 }
