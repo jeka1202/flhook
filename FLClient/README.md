@@ -1,24 +1,22 @@
-# FLClient Warehouse — native Trade / Transfer v0.5 (x86)
+# Warehouse native Trade / Transfer v0.6 (Windows x86)
 
-Server: existing Warehouse.NET v0.4, with ui_enabled=yes and direct_buy=yes. No database or server DLL replacement.
+Existing server Warehouse.NET v0.4 is unchanged; enabled=yes, ui_enabled=yes, direct_buy=yes, direct_sell=yes. Close Freelancer and replace EXE/FLClientWarehouse.dll; retain dacom.ini.
 
-Install: close Freelancer, replace EXE/FLClientWarehouse.dll, retain the existing dacom.ini library entry.
+## Trade
+- Select the native merchant row on the right to buy directly into the warehouse as before.
+- Select a warehouse row on the left to sell. Native SELL, right-facing arrow, quantity slider, item preview, price and total are reused. The server authorizes a sell ticket; the amount is bounded by real warehouse stock, server maximum and signed 32-bit cash limit. The original engine cargo sale is suppressed.
+- Click a merchant row again to return to BUY.
 
-## Test Transfer
+## Transfer
+- Open the Commodity Trader and press F8 (one press, or hold briefly if necessary). F8 now uses a thread-local Windows message hook with asynchronous key-state fallback. This is still a temporary entry point.
+- Select a warehouse row on the right, set the native slider quantity and click TRANSFER. The left remains actual cargo; amount depends on free hold, stock and server maximum, not cash.
+- F8 again returns to Trade. No custom controls. Closing the trader disarms Transfer.
+- Corrected native capacity output order: 0x4C63E0 returns total hold first and used volume second.
+- Reverse cargo-to-warehouse transfer is not enabled in this version.
 
-1. Dock and open the original Commodity Trader.
-2. Press F8 once while Freelancer is in the foreground. The same stock dealer window switches to Transfer: actual ship cargo on the left, warehouse contents on the right. No new controls are constructed.
-3. Select an item in the right warehouse list. The native quantity slider becomes available after a matching WH2 select local quote. Its maximum is capped by stock, server limit, and native free cargo volume, not credits.
-4. Set a quantity and click the original TRANSFER button once. The server's existing one-use WH2 act route withdraws into actual ship cargo. Check warehouse, cargo and unchanged credits.
-5. Press F8 again to return to Trade. Closing the commodity window also disarms Transfer.
+## Logs and test
+Look for "FLClient Warehouse v0.6 active", "Warehouse F8 message hook installed", "Warehouse F8 received", "Native Transfer mode entered", "Native warehouse sale selected", "Sale quote requested", "Native SELL warehouse -> dealer", "Native TRANSFER warehouse -> cargo", "Warehouse action result".
 
-For this first Transfer build only warehouse-to-ship commodity loading is enabled. The reverse transfer and sale from the warehouse remain blocked, not routed through original cargo sale. The stock Inventory icon is not a separate Transfer entry yet; F8 is the temporary entry point.
+On a test character, sell a small amount first. Confirm warehouse decreases, credits increase, and cargo is unchanged. Then test transfer; cargo should increase, warehouse decrease, credits stay the same. Never retry an unconfirmed action. Send FLClientWarehouse.log if F8 or an action fails.
 
-Log: EXE/FLClientWarehouse.log. Expected entries: Native Transfer mode entered, Transfer quote requested, Native TRANSFER warehouse -> cargo, Warehouse action result. A missing confirmation is never retried automatically. Check the actual warehouse/cargo before retrying or restarting.
-
-CI checks x86 compilation and the server response parser, including zero-price/low-balance withdrawal, wrong-mode rejection, paging, and quote expiry. It does not start the game. Native Transfer rendering and transactions are unverified until the live test.
-
-## Native ABI
-
-Pinned supplied Freelancer.exe SHA-256 74e21e7ee177d605f73361149d552381ebd8693b6ac25dcc4e110677ba778f9a.
-Original row render 0x47C740, inventory fill 0x47D2F0, dealer fill 0x482A90, dealer event 0x4822A0, capacity helper 0x4C63E0, detail panel 0x47BA90. Native text resources in resources.dll: TRANSFER 0x48A, BUY 0xBC8, SELL 0xBC9, INVENTORY 0x213F, DEALER 0x2143. The original seller path and original cargo mutation handlers cannot execute a synthetic selection. No synthetic cargo records, market records, or money writes.
+CI validates x86 compilation and protocol parser including buy, withdrawal and sell ticket modes, cash overflow, wrong-item/mode rejection, expiry and paging. In-game rendering/selection and actual sell/transfer still need live verification. Executable SHA256 74e21e7ee177d605f73361149d552381ebd8693b6ac25dcc4e110677ba778f9a. No changes to the server database or global client cargo/market records.
