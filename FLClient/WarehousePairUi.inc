@@ -165,6 +165,81 @@ static void* previousDealer=nullptr;
 static ULONGLONG lastDealerTick=0,nextSend=0;
 static bool uncertain=false;
 static int lastReportedMax=-1;
+
+// Read-only warehouse data adapter. A complete sequence of server pages is
+// committed atomically. The display never becomes an actual cargo list.
+struct WarehousePages {
+    std::vector<Row> loaded,building;
+    unsigned base=0,page=1,count=0,seen=0;
+    bool begun=false,more=false,ready=false,refresh=true;
+    bool Feed(const std::vector<std::wstring>& a){
+        long long cat,p,b,n,m,pend,lim,cash,idx,arch,qty,price;
+        if(a.size()<3)return false;
+        if(a[2]==L"BEGIN"){
+            if(begun||a.size()!=13||a[3]!=L"sell"||!Num(a[4],0,cat)||
+               !Num(a[5],128,p)||p!=page||!Num(a[6],0xffffffffLL,b)||b!=base||
+               (a[7]!=L"-"&&!Hex(a[7]))||!Num(a[8],3,n)||!Num(a[9],1,m)||
+               (m&&n!=3)||!Num(a[10],1,pend)||!Num(a[11],100000,lim)||!lim||
+               !Num(a[12],2147483647LL,cash))return false;
+            if(building.size()+n>384)return false;
+            count=(unsigned)n;seen=0;more=m!=0;begun=true;return true;
+        }
+        if(a[2]==L"ROW"){
+            if(!begun||a.size()!=8||seen>=count||!Num(a[3],2,idx)||idx!=seen||
+               !Num(a[4],0xffffffffLL,arch)||!arch||!Num(a[5],(std::numeric_limits<long long>::max)(),qty)||!qty||
+               !Num(a[6],2147483647LL,price))return false;
+            for(const auto& r:building)if(r.arch==arch)return false;
+            Row r;r.arch=(unsigned)arch;r.qty=qty;r.price=(int)price;r.name=Decode(a[7]);
+            building.push_back(r);++seen;return true;
+        }
+        if(a[2]==L"END"){
+            if(!begun||a.size()!=4||!Num(a[3],3,n)||n!=count||seen!=count)return false;
+            if(more&&page>=128)return false;
+            begun=false;
+            if(more){++page;}else{loaded.swap(building);building.clear();ready=true;refresh=false;page=1;}
+            return true;
+        }
+        return false;
+    }
+    void Restart(){building.clear();page=1;count=seen=0;begun=more=false;refresh=true;}
+};
+static WarehousePages stockView;
+static bool pageRequest=false,painting=false;
+static void* viewOwner=nullptr;
+static unsigned stockScroll=0;
+static void* paintedPane=nullptr;
+static void* paintedTitle=nullptr;
+static void* paintedGauge[4]={};
+static unsigned char gaugeFlags[4]={};
+static void ResetView(void* dealer,unsigned baseId){
+    stockView=WarehousePages();stockView.base=baseId;viewOwner=dealer;stockScroll=0;
+}
+static void RetryView(){
+    pageRequest=false;stockView.Restart();nextSend=GetTickCount64()+2500;
+}
+static bool ParseView(const std::vector<std::wstring>& a){
+    if(a.size()<3||a[0]!=L"WH2"||a[1]!=request)return false;
+    if(a[2]==L"ERROR"&&a.size()==4){
+        Log("Warehouse list refused by server.");CloseRequest();RetryView();return true;
+    }
+    if(!stockView.Feed(a))return false;
+    if(a[2]==L"END"){
+        CloseRequest();pageRequest=false;nextSend=GetTickCount64()+150;
+        if(stockView.ready&&!stockView.refresh){
+            char s[96];sprintf_s(s,"Native warehouse snapshot committed: %u rows",(unsigned)stockView.loaded.size());Log(s);
+        }
+    }
+    return true;
+}
+static void DropOfferForList();
+static bool ScheduleView(){
+    if(!viewOwner||!stockView.base||!stockView.refresh)return false;
+    if(busyRequest||uncertain||GetTickCount64()<nextSend)return true;
+    DropOfferForList();
+    pageRequest=true;
+    if(!Begin(L"page sell 0 "+std::to_wstring(stockView.page),false))RetryView();
+    return true;
+}
 static bool Root(void* p){
     return p&&Read<uintptr_t>(p,0)==dealerTable&&Named(p,"NN_Dealer");
 }
@@ -194,6 +269,7 @@ static int QuotedLimit(const StockQuote& q,const StockKey& k,ULONGLONG now){
     return (int)(std::min<long long>)((std::min<long long>)(q.limit,q.qty),k.cash/k.price);
 }
 static void DropOffer(){offer=StockQuote();lastReportedMax=-1;}
+static void DropOfferForList(){DropOffer();}
 static void LogKey(const char* tag,const StockKey& k,int n){
     char s[200]={};sprintf_s(s,"%s good=%u arch=%u base=%u price=%d cash=%d quantity=%d",tag,k.good,k.arch,k.baseId,k.price,k.cash,n);Log(s);
 }
@@ -204,11 +280,12 @@ static void LogReply(const wchar_t* prefix,const std::wstring& msg){
 }
 static bool ParseStock(const std::vector<std::wstring>& a){
     if(a.size()<3||a[0]!=L"WH2"||a[1]!=request)return true;
+    if(pageRequest)return ParseView(a);
     if(a[2]==L"OK"||a[2]==L"ERROR"){
         if(a.size()!=4)return false;
         bool wasAction=actionRequest;
         LogReply(wasAction?L"Stock purchase result: ":L"Stock quote rejected: ",Decode(a[3]));
-        CloseRequest();DropOffer();nextSend=GetTickCount64()+(wasAction?300:2500);
+        CloseRequest();DropOffer();if(wasAction)stockView.Restart();nextSend=GetTickCount64()+(wasAction?300:2500);
         return true;
     }
     if(actionRequest)return false;
@@ -246,12 +323,14 @@ static void ProcessStock(){
         if(!busyRequest)break;
         if(!ParseStock(Split(s))){
             if(actionRequest)uncertain=true;
+            if(pageRequest)RetryView();
             CloseRequest();DropOffer();nextSend=GetTickCount64()+2500;
             Log("Invalid stock WH2 response; no purchase retry.");break;
         }
     }
     if(busyRequest&&GetTickCount64()-requestTime>8000){
         if(actionRequest)uncertain=true;
+        if(pageRequest)RetryView();
         CloseRequest();DropOffer();nextSend=GetTickCount64()+3000;
         Log(uncertain?"Purchase confirmation missing; restart after checking /wh list.":"Stock quote timed out.");
     }
@@ -316,8 +395,11 @@ static void BeforeStock(void* self){
     if(!Root(self)||(Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1)return;
     ProcessStock();
     ULONGLONG now=GetTickCount64();
-    if(previousDealer!=self||now-lastDealerTick>2000){
+    unsigned currentBase=*reinterpret_cast<const unsigned*>(0x66873c);
+    if(previousDealer!=self||now-lastDealerTick>2000||stockView.base!=currentBase){
+        if(busyRequest&&!actionRequest){CloseRequest();pageRequest=false;}
         if(!busyRequest)DropOffer();
+        ResetView(self,currentBase);
         previousDealer=self;lastReportedMax=-1;
     }
     lastDealerTick=now;
@@ -325,6 +407,7 @@ static void BeforeStock(void* self){
 }
 static void AfterStock(){
     updatingDealer=nullptr;
+    if(ScheduleView())return;
     if(!wanted.Valid()){if(!busyRequest)DropOffer();return;}
     ScheduleStock();
 }
@@ -338,6 +421,117 @@ void __fastcall DealerUpdate(void* self,void*){
         __try{AfterStock();}
         __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock update post-hook exception.");}
     }else updatingDealer=nullptr;
+}
+// Exact original commodity list: 47C740 receives 13 stack arguments,
+// increments the logical row index, and populates the original controls.
+using NativeRow=bool(__thiscall*)(void*,unsigned*,unsigned,unsigned,int,int,
+    unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
+using NativeFinish=void(__thiscall*)(void*,unsigned);
+using NativeFill=void(__thiscall*)(void*,void*,unsigned,unsigned);
+template<class T>static void WriteUi(void* p,unsigned off,T value){
+    *reinterpret_cast<T*>(reinterpret_cast<unsigned char*>(p)+off)=value;
+}
+static bool WarehousePane(void* self){
+    if(!self||Read<uintptr_t>(self,0)!=inventoryTable)return false;
+    void* dealer=Read<void*>(self,0x360);
+    return Root(dealer)&&Read<unsigned>(dealer,0x978)==1&&
+        (Read<unsigned char>(dealer,0x6c)&1)&&Read<void*>(dealer,0x974)==self;
+}
+static int ControlOp(void* p,int op,unsigned a,unsigned b){
+    if(!p)return 0;
+    auto vt=Read<uintptr_t>(p,0);
+    return reinterpret_cast<Perform>(*reinterpret_cast<uintptr_t*>(vt+0xa8))(p,op,a,b);
+}
+static void RestorePaneAppearance(void* self){
+    if(paintedPane!=self)return;
+    void* title=Read<void*>(self,0x384);
+    if(title==paintedTitle&&title)ControlOp(title,0x1e,0x213f,0);
+    const unsigned offsets[]={0x4cc,0x4d4,0x4dc,0x338};
+    for(unsigned i=0;i<4;++i){
+        void* p=Read<void*>(self,offsets[i]);
+        if(p&&p==paintedGauge[i])WriteUi<unsigned char>(p,0x6c,gaugeFlags[i]);
+        paintedGauge[i]=nullptr;
+    }
+    paintedPane=nullptr;paintedTitle=nullptr;
+}
+static void PaintWarehouse(void* self){
+    if(!WarehousePane(self)||Read<unsigned>(self,0x32c)!=4)return;
+    void* dealer=Read<void*>(self,0x360);
+    bool same=stockView.ready&&dealer==viewOwner&&stockView.base==*reinterpret_cast<const unsigned*>(0x66873c);
+    unsigned total=same?(unsigned)stockView.loaded.size():0;
+    stockScroll=(std::min)(stockScroll,total>5?total-5:0);
+    // These are display-only indices. Never cache a warehouse row as cargo.
+    WriteUi<unsigned>(self,0x3a4,0xffffffffu);
+    WriteUi<unsigned>(self,0x3cc,0xffffffffu);
+    WriteUi<void*>(self,0x4f4,nullptr);
+    WriteUi<unsigned>(self,0x3c4,stockScroll);
+    unsigned index=stockScroll;
+    auto row=reinterpret_cast<NativeRow>(0x47c740);
+    for(unsigned i=stockScroll;i<total&&i<stockScroll+5;++i){
+        const Row& r=stockView.loaded[i];
+        int count=(int)(std::min<long long>)(r.qty,2147483647LL);
+        row(self,&index,r.arch,4,count,r.price,0,0,0,0,1,0,0,0);
+    }
+    reinterpret_cast<NativeFinish>(0x47f3e0)(self,index);
+    WriteUi<unsigned>(self,0x3c8,total);
+    void* scroll=Read<void*>(self,0x3d0);
+    ControlOp(scroll,0x37,0,total?total-1:0);
+    ControlOp(scroll,0x38,stockScroll,0);
+    void* title=Read<void*>(self,0x384);
+    const unsigned offsets[]={0x4cc,0x4d4,0x4dc,0x338};
+    if(paintedPane!=self){paintedPane=self;paintedTitle=title;
+        for(unsigned i=0;i<4;++i){paintedGauge[i]=nullptr;gaugeFlags[i]=0;}}
+    if(title)SetText(title,L"WAREHOUSE");
+    for(unsigned i=0;i<4;++i){
+        void* p=Read<void*>(self,offsets[i]);
+        if(!p)continue;
+        if(paintedGauge[i]!=p){paintedGauge[i]=p;gaugeFlags[i]=Read<unsigned char>(p,0x6c);}
+        WriteUi<unsigned char>(p,0x6c,(unsigned char)(Read<unsigned char>(p,0x6c)&~3));
+    }
+}
+static void FillWarehouse(void* self,void* list,unsigned a,unsigned b){
+    auto native=reinterpret_cast<NativeFill>(0x47d2f0);
+    if(!WarehousePane(self)||Read<unsigned>(self,0x32c)!=4){
+        RestorePaneAppearance(self);native(self,list,a,b);return;
+    }
+    // Let the original update refresh native credits and construct its controls
+    // using only its own cargo data. Clear synthetic display indices first.
+    WriteUi<unsigned>(self,0x3a4,0xffffffffu);
+    WriteUi<unsigned>(self,0x3c4,0);
+    WriteUi<void*>(self,0x4f4,nullptr);
+    native(self,list,a,b);
+    painting=true;PaintWarehouse(self);painting=false;
+}
+void __fastcall WarehouseFillHook(void* self,void*,void* list,unsigned a,unsigned b){
+    if(fault){reinterpret_cast<NativeFill>(0x47d2f0)(self,list,a,b);return;}
+    __try{FillWarehouse(self,list,a,b);}
+    __except(EXCEPTION_EXECUTE_HANDLER){painting=false;fault=true;Log("Warehouse native row exception; restart client.");}
+}
+static bool LeftEvent(void* self,int op,unsigned sender,unsigned value,int* result){
+    if(!WarehousePane(self))return false;
+    if(op==0x3e&&sender==(unsigned)Read<void*>(self,0x3d0)){
+        if(!painting)stockScroll=value;
+        *result=1;return true;
+    }
+    // Selection and all left-side actions are explicitly disabled in this
+    // preview. The stock event handler would otherwise resolve actual cargo.
+    if(op==0x1a||op==0x26){
+        if(sender&&sender==(unsigned)Read<void*>(self,0x4d8))return false;
+        *result=1;return true;
+    }
+    if(op==0x2c||op==0x2d){*result=1;return true;}
+    return false;
+}
+int __fastcall WarehouseLeftEvent(void* self,void*,int op,unsigned sender,unsigned value){
+    int result=0;
+    __try{if(LeftEvent(self,op,sender,value,&result))return result;}
+    __except(EXCEPTION_EXECUTE_HANDLER){fault=true;return 1;}
+    return reinterpret_cast<Perform>(0x479d10)(self,op,sender,value);
+}
+void __fastcall WarehouseSellGuard(void* self,void*,unsigned n){
+    __try{if(WarehousePane(self)){Log("Warehouse sale disabled in native list preview.");return;}}
+    __except(EXCEPTION_EXECUTE_HANDLER){fault=true;return;}
+    reinterpret_cast<NativeBuy>(0x47eea0)(self,n);
 }
 static int PairTest(){
     const std::wstring id=L"0123456789abcdef0123456789abcdef",p=L"WH2|"+id+L"|";
@@ -354,5 +548,16 @@ static int PairTest(){
     if(!feed(L"BEGIN|shop|0|1|12|"+id+L"|1|0|0|100000|2684"))return 0;
     if(feed(L"ROW|0|1008|40|66|R29vZHM=")||offer.valid)return 0;
     if(feed(L"END|1")||offer.valid)return 0;
-    CloseRequest();DropOffer();return 1;
+    CloseRequest();DropOffer();
+    WarehousePages v;v.base=12;
+    auto vf=[&](const std::wstring& s){return v.Feed(Split(p+s));};
+    if(!vf(L"BEGIN|sell|0|1|12|-|3|1|0|100000|2684"))return 0;
+    if(!vf(L"ROW|0|1007|40|66|R29vZHM=")||!vf(L"ROW|1|1008|4|7|QQ==")||!vf(L"ROW|2|1009|1|8|Qg=="))return 0;
+    if(!vf(L"END|3")||v.ready||v.page!=2)return 0;
+    if(!vf(L"BEGIN|sell|0|2|12|-|1|0|0|100000|2684"))return 0;
+    if(vf(L"ROW|0|1007|3|4|QQ=="))return 0;
+    if(!vf(L"ROW|0|1010|5|9|Qw==")||!vf(L"END|1")||!v.ready||v.refresh||v.loaded.size()!=4)return 0;
+    v.Restart();
+    if(!vf(L"BEGIN|sell|0|1|12|-|1|0|0|100000|2684")||vf(L"END|1")||v.loaded.size()!=4)return 0;
+    return 1;
 }
