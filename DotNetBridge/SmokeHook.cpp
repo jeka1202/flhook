@@ -42,7 +42,14 @@ static int PlayerInfo(WS name,HookPlayerInfo& p,bool) {
 static std::list<HookPlayerInfo> Players(){HookPlayerInfo p={};PlayerInfo(L"id 42",p,false);return {p};}
 static int Cash(WS name,int& n){if(name!=L"id 42")return 3;n=cash;return 0;}
 static int AddCash(WS name,int n){if(name!=L"id 42")return 3;cash+=n;return 0;}
-static int Send(unsigned id,WS){return id==42?0:3;}
+static std::wstring warehouseFrames;
+static int Send(unsigned id,WS text){
+    if(id!=42)return 3;
+    if(text.find(L"<TEXT>WH1|")==0){warehouseFrames+=text;warehouseFrames+=L"\n";}
+    return 0;
+}
+extern "C" __declspec(dllexport) const wchar_t* __cdecl BridgeWarehouseFrames(){return warehouseFrames.c_str();}
+extern "C" __declspec(dllexport) void __cdecl BridgeWarehouseClearFrames(){warehouseFrames.clear();}
 static int One(WS){return 0;}
 static int WarehouseSave(WS){
     if(!warehouseMode)return 0;
