@@ -381,10 +381,16 @@ int main(int argc,char** argv) {
                 for(int j=0;j<4;j++){i=data.find(L'|',i);if(i==std::wstring::npos)return std::wstring();++i;}
                 return data.substr(i,data.find(L'|',i)-i);
             };
-            auto shop=page2(L"shop");
-            auto token2=ticket2(shop);
             int amount=category==0?500:2;
             unsigned arch=1005+category;
+            auto catalog=page2(L"shop");
+            if(catalog.find(L"|ROW|0|"+std::to_wstring(arch)+L"|")==std::wstring::npos)return 148;
+            // The native dealer sends the selected item's ID, not a page number.
+            Sleep(110);clearFrames();
+            std::wstring select=L"/whui2 "+request+L" select shop "+std::to_wstring(arch);
+            if(!user(42,select.c_str()))return 149;
+            std::wstring shop=frames();
+            auto token2=ticket2(shop);
             if(token2.size()!=32||shop.find(L"|ROW|0|"+std::to_wstring(arch)+L"|")==std::wstring::npos)return 127+category;
             std::wstring act=L"/whui2 "+request+L" act "+token2+L" "+std::to_wstring(arch)+L" "+std::to_wstring(amount);
             int oldCash=cashCount();
@@ -396,6 +402,13 @@ int main(int argc,char** argv) {
             if(stock2.find(L"|ROW|0|"+std::to_wstring(arch)+L"|"+std::to_wstring(category==0?507:2)+L"|0|")==std::wstring::npos)return 142+category;
         }
         if(cashCount()!=beforeDirect-12700||whCount()!=10)return 147;
+        Sleep(110);clearFrames();
+        if(!user(42,(L"/whui2 "+request+L" select shop 999").c_str())||std::wstring(frames()).find(L"|ERROR|")==std::wstring::npos)return 150;
+        Sleep(110);clearFrames();
+        if(!user(42,(L"/whui2 "+request+L" select local 1005").c_str())||std::wstring(frames()).find(L"|ROW|0|1005|507|0|")==std::wstring::npos)return 151;
+        Sleep(110);clearFrames();
+        if(!user(42,(L"/whui2 "+request+L" select cargo 1005").c_str())||std::wstring(frames()).find(L"|ROW|0|1005|10|0|")==std::wstring::npos)return 152;
+        puts("PASS: exact selection from native merchant, warehouse and ship lists; unknown goods rejected");
         whHold(50);
         puts("PASS: WH2 five categories, purchase 500 units with zero hold, no cargo grant, exact persisted debit, one-use tickets");
         whFail();
