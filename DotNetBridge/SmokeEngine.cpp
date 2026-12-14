@@ -149,5 +149,5 @@ struct IServerImpl {
         if(client==42&&a.ship==900&&a.slot==12&&fixtureBase==0)fixtureActive=a.on;
     }
 };
-extern "C" __declspec(dllexport) IServerImpl Server;
+extern "C" { __declspec(dllexport) IServerImpl Server; }
 extern "C" __declspec(dllexport) int __cdecl BridgeFixtureActivated(){return fixtureActive?1:0;}
