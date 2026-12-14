@@ -2,25 +2,47 @@
 // No engine patches. Production use requires an explicitly reviewed common.dll hash.
 static bool commonVerified=false;
 static HMODULE commonModule=nullptr;
-static void InitCommon() {
-    commonModule=GetModuleHandleW(L"common.dll");
-#ifdef BRIDGE_SMOKE_TEST
-    commonVerified=engineVerified&&commonModule&&GetProcAddress(commonModule,"BridgeCommonMarker");
-#else
-    char hash[80]={};
-    std::wstring path=Directory(moduleHandle)+L"..\\FLHook.NET\\COMMON_SHA256.txt";
-    FILE* f=nullptr;
-    if(!_wfopen_s(&f,path.c_str(),L"rt")&&f){
-        if(fgets(hash,sizeof(hash),f)){
-            size_t n=strcspn(hash,"\r\n \t");hash[n]=0;
-            bool valid=n==64;
-            for(size_t i=0;i<n;i++){if(hash[i]>='A'&&hash[i]<='F')hash[i]+=32;if(!strchr("0123456789abcdef",hash[i]))valid=false;}
-            commonVerified=valid&&engineVerified&&HashMatches(commonModule,hash);
-        }
-        fclose(f);
+// Read an explicit ASCII/UTF-8 hash, accepting a UTF-8 BOM and surrounding
+// whitespace. Reject additional non-whitespace data and all malformed hashes.
+static bool ReadCommonApproval(const std::wstring& path,std::string& expected,std::string& why){
+    FILE* f=nullptr;errno_t err=_wfopen_s(&f,path.c_str(),L"rb");
+    if(err||!f){why="approval file open failed; errno="+std::to_string(err);return false;}
+    unsigned char bytes[512]={};size_t n=fread(bytes,1,sizeof(bytes),f);
+    bool good=!ferror(f)&&feof(f);fclose(f);
+    if(!good){why="approval file unreadable or too large";return false;}
+    size_t first=0,last=n;
+    if(n>=3&&bytes[0]==0xef&&bytes[1]==0xbb&&bytes[2]==0xbf)first=3;
+    auto space=[](unsigned char c){return c==' '||c=='\t'||c=='\r'||c=='\n';};
+    while(first<last&&space(bytes[first]))++first;
+    while(last>first&&space(bytes[last-1]))--last;
+    if(last-first!=64){why="approval file must contain exactly 64 hex digits (found "+std::to_string(last-first)+")";return false;}
+    expected.clear();
+    for(size_t i=first;i<last;++i){
+        unsigned char c=bytes[i];if(c>='A'&&c<='F')c+=32;
+        if(!((c>='0'&&c<='9')||(c>='a'&&c<='f'))){why="approval file contains non-hex characters";return false;}
+        expected.push_back(static_cast<char>(c));
     }
+    return true;
+}
+static void InitCommon(){
+    commonVerified=false;
+    commonModule=GetModuleHandleW(L"common.dll");
+    Log("Industry verification v0.2.1: first server update");
+    if(!engineVerified){Log("Industry disabled: common.dll not approved; server.dll not verified");return;}
+    if(!commonModule){Log("Industry disabled: common.dll not approved; module not loaded at first update");return;}
+    std::wstring path=Directory(moduleHandle)+L"..\\FLHook.NET\\COMMON_SHA256.txt";
+    std::string expected,why;
+    if(!ReadCommonApproval(path,expected,why)){
+        Log(("Industry disabled: common.dll not approved; "+why).c_str());
+        return;
+    }
+    Log(("Industry approval expected SHA256="+expected).c_str());
+    commonVerified=HashMatches(commonModule,expected.c_str(),&why);
+    Log(("Industry common.dll "+why).c_str());
+#ifdef BRIDGE_SMOKE_TEST
+    commonVerified=commonVerified&&GetProcAddress(commonModule,"BridgeCommonMarker");
 #endif
-    Log(commonVerified?"Industry common.dll hash accepted (ABI probe required before production)":"Industry disabled: common.dll not approved");
+    Log(commonVerified?"Industry common.dll hash accepted (ABI probe required before production)":"Industry disabled: common.dll not approved; loaded module verification failed");
 }
 template<class T> static T Common(const char* name) {
     if(!commonVerified||!commonModule)throw -2;
