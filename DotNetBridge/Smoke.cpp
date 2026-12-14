@@ -6,14 +6,15 @@
 int main(int argc,char** argv) {
     HMODULE hook=LoadLibraryW(L"FLHook.dll");
     HMODULE engine=LoadLibraryW(L"server.dll");
+    HMODULE common=LoadLibraryW(L"common.dll");
     HMODULE bridge=LoadLibraryW(L"flhook_plugins\\FLBridge.dll");
-    if(!hook||!engine||!bridge){printf("Load failed %lu\n",GetLastError());return 1;}
+    if(!hook||!engine||!common||!bridge){printf("Load failed %lu\n",GetLastError());return 1;}
     typedef PLUGIN_INFO* (__cdecl *InfoFn)();
     auto infoFn=reinterpret_cast<InfoFn>(GetProcAddress(bridge,"?Get_PluginInfo@@YAPAUPLUGIN_INFO@@XZ"));
     if(!infoFn)return 2;
     PLUGIN_INFO* p=infoFn();
     if(argc>1&&strcmp(argv[1],"reject")==0){if(p)return 3;puts("Unsupported FLHook rejected");return 0;}
-    if(!p||p->lstHooks.size()!=32||p->bMayUnload||p->bMayPause)return 4;
+    if(!p||p->lstHooks.size()!=34||p->bMayUnload||p->bMayPause)return 4;
     typedef int (__stdcall *UpdateFn)();
     typedef bool (__cdecl *UserFn)(unsigned,const std::wstring&);
     typedef void (__stdcall *LaunchFn)(unsigned,unsigned);
@@ -21,6 +22,9 @@ int main(int argc,char** argv) {
     typedef void (__cdecl *DeathFn)(const std::wstring&,unsigned,unsigned,unsigned);
     UpdateFn update=nullptr;UserFn user=nullptr;LaunchFn launch=nullptr;CashFn cash=nullptr;DeathFn death=nullptr;
     CashFn cashBefore=nullptr;
+    typedef void (__stdcall *MineFn)(unsigned,const void*,unsigned,unsigned,unsigned,unsigned);
+    typedef void (__stdcall *CollisionFn)(const void*,unsigned);
+    MineFn mine=nullptr;CollisionFn collision=nullptr;LaunchFn baseEnter=nullptr;
     typedef void (__stdcall *BuyFn)(const void*,unsigned);
     typedef void (__stdcall *AddFn)(unsigned,const void*,int,float,bool,unsigned);
     BuyFn buy=nullptr;AddFn add=nullptr;
@@ -34,6 +38,9 @@ int main(int argc,char** argv) {
     for(auto& h:p->lstHooks) {
         if(h.eCallbackID==PLUGIN_HkIServerImpl_Update)update=reinterpret_cast<UpdateFn>(h.pFunc);
         if(h.eCallbackID==PLUGIN_UserCmd_Process)user=reinterpret_cast<UserFn>(h.pFunc);
+        if((int)h.eCallbackID==7)collision=reinterpret_cast<CollisionFn>(h.pFunc);
+        if((int)h.eCallbackID==46)mine=reinterpret_cast<MineFn>(h.pFunc);
+        if((int)h.eCallbackID==18)baseEnter=reinterpret_cast<LaunchFn>(h.pFunc);
         if((int)h.eCallbackID==4)launch=reinterpret_cast<LaunchFn>(h.pFunc);
         if((int)h.eCallbackID==89)cash=reinterpret_cast<CashFn>(h.pFunc);
         if((int)h.eCallbackID==155)death=reinterpret_cast<DeathFn>(h.pFunc);
@@ -45,7 +52,7 @@ int main(int argc,char** argv) {
         if((int)h.eCallbackID==43)login=reinterpret_cast<LoginFn>(h.pFunc);
         if((int)h.eCallbackID==189)control=reinterpret_cast<ControlFn>(h.pFunc);
     }
-    if(!update||!user||!launch||!cash||!death||!cashBefore||!damage||!time||!control||!login||!buy||!add)return 5;
+    if(!update||!user||!launch||!cash||!death||!cashBefore||!damage||!time||!control||!login||!buy||!add||!mine||!collision||!baseEnter)return 5;
     // The status table must appear automatically, without a console command.
     DeleteFileA("console-output.txt");
     update();Sleep(160);update();
@@ -54,7 +61,7 @@ int main(int argc,char** argv) {
         return std::string(std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>());
     };
     std::string report=readText("console-output.txt");
-    if(report.find("FLHook.NET v0.4.0 | Generation 1")==std::string::npos||
+    if(report.find("FLHook.NET v0.4.1 | Generation 1")==std::string::npos||
        report.find("Chat cmds  Timers  Status")==std::string::npos||
        report.find("GetRep")==std::string::npos||
        report.find("HelpExpanded")==std::string::npos||
@@ -158,6 +165,36 @@ int main(int argc,char** argv) {
     if(!user(42,L"/return"))return 60;launch(900,42);
     if(beams()!=beamsBefore+2)return 61;
     puts("PASS: Connecticut round trip, commodity prohibition and one-shot return");
+    // AutoBuy: one real plugin docking event, exact debit, no repeat purchase.
+    auto ammoCount=reinterpret_cast<int(__cdecl*)()>(GetProcAddress(hook,"BridgeFixtureAmmoCount"));
+    auto cashCount=reinterpret_cast<int(__cdecl*)()>(GetProcAddress(hook,"BridgeFixtureCash"));
+    auto oreCount=reinterpret_cast<unsigned(__cdecl*)()>(GetProcAddress(engine,"BridgeFixtureOreCount"));
+    if(!ammoCount||!cashCount||!oreCount)return 62;
+    if(!user(42,L"/autobuy all off")||!user(42,L"/autobuy missiles on"))return 63;
+    int initialCash=cashCount();
+    baseEnter(12,42);Sleep(150);update();
+    if(ammoCount()!=10||cashCount()!=initialCash-250){printf("AutoBuy fixture: ammo=%d cash=%d expected=%d\n",ammoCount(),cashCount(),initialCash-250);return 64;}
+    baseEnter(12,42);Sleep(150);update();
+    if(ammoCount()!=10||cashCount()!=initialCash-250)return 65;
+    if(!user(42,L"/autobuy all off"))return 66;
+    puts("PASS: AutoBuy mounted launcher ammo limit, server market price, exact debit and no duplicate purchase");
+    // MineControl ignores the client-provided loot count and position. No reward
+    // for a non-rock target, an unpaired event, or a projectile not mounted.
+    location(0,77);
+    if(!user(42,L"/miningstatus"))return 67;
+    unsigned fakePosition[3]={0,0,0},hit[3]={1002,0,0};
+    unsigned oldOre=oreCount();
+    collision(hit,42);if(oreCount()!=oldOre||*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL)return 68;
+    mine(999,fakePosition,888,777,0xffffffffu,42);
+    if(*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL)return 69;
+    hit[2]=901;collision(hit,42);
+    if(oreCount()!=oldOre||*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 70;
+    hit[2]=0;hit[0]=12345;collision(hit,42);if(oreCount()!=oldOre)return 71;
+    hit[0]=1002;
+    for(int i=0;i<4&&oreCount()==oldOre;i++){mine(999,fakePosition,888,777,0xffffffffu,42);collision(hit,42);}
+    if(oreCount()<=oldOre||oreCount()>oldOre+50)return 72;
+    location(12,77);
+    puts("PASS: MineControl authoritative zone and paired event checks, invalid hit rejected, bounded ore award");
     if(!user(42,L"/rep")||!user(42,L"/rep*")||!user(42,L"/helpmenu fixture")||
        !user(42,L"/rules")||!user(42,L"/start")||!user(42,L"/freelancer")||!user(42,L"/refresh"))return 27;
     auto stock=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeSmokeStockPassed"));
