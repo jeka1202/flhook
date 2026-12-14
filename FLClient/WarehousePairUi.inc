@@ -146,6 +146,21 @@ struct Pair {
     bool begun=false, valid=false;
 };
 static Pair shown, incomingPair;
+// A native merchant click is resolved through the existing server select API.
+// Never use a guessed price or the original cargo-limited quantity.
+struct NativeQuote {
+    std::wstring mode,ticket;
+    Row row;
+    unsigned arch=0;
+    int limit=0;
+    bool begun=false,gotRow=false,valid=false;
+};
+static NativeQuote quote;
+static bool quoteRequest=false, nativeClickPending=false;
+static int quoteSide=-1;
+static unsigned clickedIndex=0xffffffffu;
+static unsigned previousNativeArch=0;
+static void ClearQuote(){quote=NativeQuote();quoteRequest=false;quoteSide=-1;}
 static int context=0, pages2[2]={1,1}, chosenSide=-1, chosenRow=-1;
 static bool uiReady=false, needRefresh=false, transactionUnknown=false;
 static ULONGLONG nextRequest=0, shownAt=0;
@@ -155,7 +170,7 @@ static bool IsVisible(void* p){return p&&(Read<unsigned char>(p,0x6c)&3)==3;}
 static bool PaneMatches(const std::vector<std::wstring>& a,int side){
     return a[3]==(context==1?(side==0?L"sell":L"shop"):(side==0?L"cargo":L"local"));
 }
-static void ClearSelection(){chosenSide=chosenRow=-1;amount=1;}
+static void ClearSelection(){chosenSide=chosenRow=-1;amount=1;ClearQuote();}
 static void Invalidate(){shown.valid=false;shown.sides[0].ticket.clear();shown.sides[1].ticket.clear();ClearSelection();}
 static void RefreshPair(){
     if(busyRequest||GetTickCount64()<nextRequest)return;
@@ -164,19 +179,63 @@ static void RefreshPair(){
     nextRequest=GetTickCount64()+150;
     Begin(L"pair "+ContextName()+L" "+std::to_wstring(category)+L" "+std::to_wstring(pages2[0])+L" "+std::to_wstring(pages2[1]),false);
 }
+static bool RequestQuote(int side,unsigned arch){
+    if(context!=1||!arch||busyRequest||GetTickCount64()<nextRequest)return false;
+    ClearQuote();
+    quoteSide=side;quote.arch=arch;quote.mode=side?L"shop":L"sell";
+    quoteRequest=true;amount=1;
+    // A select request revokes the previous pair tickets on the server.
+    shown.sides[0].ticket.clear();shown.sides[1].ticket.clear();
+    nextRequest=GetTickCount64()+150;
+    if(!Begin(L"select "+quote.mode+L" "+std::to_wstring(arch),false)){
+        ClearQuote();return false;
+    }
+    return true;
+}
+static bool AcceptQuote(const std::vector<std::wstring>& a){
+    long long cat,p,b,n,m,pending,lim,cash,idx,arch,qty,price;
+    if(a[2]==L"BEGIN"){
+        if(quote.begun||a.size()!=13||a[3]!=quote.mode||
+           !Num(a[4],4,cat)||!Num(a[5],1,p)||p!=1||
+           !Num(a[6],0xffffffffLL,b)||b!=shown.baseId||
+           !Hex(a[7])||!Num(a[8],1,n)||n!=1||
+           !Num(a[9],1,m)||m||!Num(a[10],1,pending)||pending||
+           !Num(a[11],100000,lim)||!lim||
+           !Num(a[12],2147483647LL,cash))return false;
+        quote.ticket=a[7];quote.limit=(int)lim;quote.begun=true;return true;
+    }
+    if(a[2]==L"ROW"){
+        if(a.size()!=8||!quote.begun||quote.gotRow||
+           !Num(a[3],0,idx)||!Num(a[4],0xffffffffLL,arch)||arch!=quote.arch||
+           !Num(a[5],(std::numeric_limits<long long>::max)(),qty)||qty<=0||
+           !Num(a[6],2147483647LL,price)||price<=0)return false;
+        quote.row.arch=(unsigned)arch;quote.row.qty=qty;quote.row.price=(int)price;
+        quote.row.name=Short(Decode(a[7]),45);quote.gotRow=true;return true;
+    }
+    if(a[2]==L"END"){
+        if(a.size()!=4||!quote.gotRow||!Num(a[3],1,n)||n!=1)return false;
+        quote.valid=true;quoteRequest=false;chosenSide=quoteSide;chosenRow=0;amount=1;
+        shownAt=GetTickCount64();notice=L"Check selected item and quantity";
+        CloseRequest();Log("WH2 native merchant/warehouse selection accepted.");return true;
+    }
+    return false;
+}
 static bool AcceptFrame(const std::wstring& s){
     auto a=Split(s);
     if(a.size()<3||a[0]!=L"WH2"||a[1]!=request)return true;
     if(a[2]==L"OK"||a[2]==L"ERROR"){
         if(a.size()!=4)return false;
-        const bool wasAction=actionRequest;
+        const bool wasAction=actionRequest,wasQuote=quoteRequest;
         notice=Short(Decode(a[3]),110);
-        CloseRequest();Invalidate();
+        CloseRequest();
+        if(wasQuote){ClearSelection();return true;}
+        Invalidate();
         if(wasAction){needRefresh=true;nextRequest=GetTickCount64()+200;}
         else {uiReady=false;needRefresh=false;}
         return true;
     }
     if(actionRequest)return false;
+    if(quoteRequest)return AcceptQuote(a);
     long long c,l,r,b,cash,n,m,p,lim,idx,arch,qty,price;
     Pair& q=incomingPair;
     if(a[2]==L"PAIR"){
@@ -241,6 +300,7 @@ static void ProcessPair(){
 }
 static long long Limit(){
     if(!shown.valid||chosenSide<0||chosenSide>1||chosenRow<0)return 0;
+    if(context==1)return quote.valid&&!quote.ticket.empty()?(std::min<long long>)(quote.limit,quote.row.qty):0;
     Pane& t=shown.sides[chosenSide];
     if(t.pending||t.ticket.empty()||chosenRow>=(int)t.rows.size())return 0;
     Row& r=t.rows[chosenRow];
@@ -250,7 +310,9 @@ static long long Limit(){
 static void CommitAction(){
     if(busyRequest||transactionUnknown||Limit()<amount||amount<1)return;
     Pane& t=shown.sides[chosenSide];
-    std::wstring args=L"act "+t.ticket+L" "+std::to_wstring(t.rows[chosenRow].arch)+L" "+std::to_wstring(amount);
+    std::wstring args;
+    if(context==1)args=L"act "+quote.ticket+L" "+std::to_wstring(quote.row.arch)+L" "+std::to_wstring(amount);
+    else args=L"act "+t.ticket+L" "+std::to_wstring(t.rows[chosenRow].arch)+L" "+std::to_wstring(amount);
     Invalidate();nextRequest=GetTickCount64()+200;
     if(!Begin(args,true)){transactionUnknown=true;notice=L"Connection unavailable. Refresh.";}
 }
@@ -352,7 +414,7 @@ static std::wstring ActionLabel(){
 static std::wstring QuantityLabel(){
     std::wstring q=L"Qty "+std::to_wstring(amount);
     if(context==1&&chosenSide>=0&&chosenRow>=0&&Limit()>0)
-        q+=L" | $"+std::to_wstring((long long)shown.sides[chosenSide].rows[chosenRow].price*amount);
+        q+=L" | $"+std::to_wstring((long long)quote.row.price*amount);
     return q;
 }
 static void DrawPane(void* root,const NativeLayout& l,int side,float left,float right,float headY,float rowY,float rowStep,float pageY){
@@ -386,26 +448,28 @@ static void DrawPane(void* root,const NativeLayout& l,int side,float left,float 
 }
 static void RenderDealer(void* root){
     const auto& l=dealerLayout;
-    // Left and right stock frames remain separate. Only the central stock
-    // information card is used for categories and transaction controls.
+    // IMPORTANT: the right-hand merchant remains the real NN_Dealer list.
+    // Never draw a replacement list over its model, icons, names or scrollbar.
     DrawPane(root,l,0,31,260,123,178,34,365);
-    DrawPane(root,l,1,546,769,123,178,34,365);
     LayoutText(root,l,"FLCW2_cash",31,140,229,L"Credits $"+std::to_wstring(shown.cash));
-    LayoutText(root,l,"FLCW2_title",300,119,200,L"WAREHOUSE");
+    LayoutText(root,l,"FLCW2_title",300,119,200,L"WAREHOUSE TRADE");
     LayoutText(root,l,"FLCW2_base",300,136,200,Short(shown.baseName,25));
+    // Categories here apply only to warehouse stock, not the native merchant.
     DrawCategory(root,l,0,312,161,93,L"Goods");
     DrawCategory(root,l,1,412,161,93,L"Internal");
     DrawCategory(root,l,2,312,188,93,L"External");
     DrawCategory(root,l,3,412,188,93,L"Weapons");
     DrawCategory(root,l,4,312,215,180,L"Ammo");
-    LayoutText(root,l,"FLCW2_quantity",300,244,200,QuantityLabel());
-    LayoutControl(root,l,"FLCW2_minus",312,265,90,L"- Qty",arrow);
-    LayoutControl(root,l,"FLCW2_plus",412,265,90,L"+ Qty",rightArrow);
-    LayoutControl(root,l,"FLCW2_step",312,291,90,L"Step "+std::to_wstring(steps[stepIndex]),arrow);
-    LayoutControl(root,l,"FLCW2_max",412,291,90,L"MAX",rightArrow);
-    LayoutControl(root,l,"FLCW2_action",312,321,190,ActionLabel(),rightArrow);
-    LayoutControl(root,l,"FLCW2_refresh",312,347,190,L"Refresh",arrow);
-    LayoutText(root,l,"FLCW2_status",299,375,202,Short(notice,32));
+    std::wstring caption=quote.valid?Short(quote.row.name,26)+L" / "+std::to_wstring(Limit())+L" max":L"Select item in native dealer";
+    LayoutText(root,l,"FLCW2_selected",300,237,200,caption);
+    LayoutText(root,l,"FLCW2_quantity",300,252,200,QuantityLabel());
+    LayoutControl(root,l,"FLCW2_minus",312,273,90,L"- Qty",arrow);
+    LayoutControl(root,l,"FLCW2_plus",412,273,90,L"+ Qty",rightArrow);
+    LayoutControl(root,l,"FLCW2_step",312,299,90,L"Step "+std::to_wstring(steps[stepIndex]),arrow);
+    LayoutControl(root,l,"FLCW2_max",412,299,90,L"MAX",rightArrow);
+    LayoutControl(root,l,"FLCW2_action",312,326,190,ActionLabel(),rightArrow);
+    LayoutControl(root,l,"FLCW2_refresh",312,350,190,L"Refresh",arrow);
+    LayoutText(root,l,"FLCW2_status",299,376,202,Short(notice,32));
 }
 static void RenderInventory(void* root){
     const auto& l=inventoryLayout;
@@ -426,13 +490,58 @@ static void RenderInventory(void* root){
     LayoutText(root,l,"FLCW2_quantity",260,382,378,QuantityLabel()+L" | Free hold "+shown.hold);
     LayoutText(root,l,"FLCW2_status",159,403,484,Short(notice,78));
 }
+// Only named native widgets with a known role are suppressed in dealer
+// mode. The merchant row widgets and scroll controls are never hidden.
+static bool CentralTradeControl(const char* n){
+    return !strcmp(n,"BuySellTradeButton")||!strcmp(n,"BuyArrow")||
+      !strcmp(n,"SellArrow")||!strcmp(n,"QuantityEdit")||
+      !strcmp(n,"QuantitySlider")||!strcmp(n,"InfoCard_Info");
+}
+static void HideNamedDealerControls(void* parent,unsigned depth=0){
+    if(!parent||depth>6)return;
+    void* p=Read<void*>(parent,0x0c);
+    for(unsigned i=0;p&&i<256;i++){
+        if(Read<void*>(p,4)!=parent)break;
+        const char* n=Name(p);
+        if(CentralTradeControl(n)&&(Flags(p)&3)){
+            SavedFlag f;f.parent=parent;f.child=p;f.name=std::string(n,strnlen_s(n,64));f.flags=Flags(p);
+            saved.push_back(f);Flags(p)&=~3;
+        }
+        // Do not walk the paired ship pane here.
+        if(!Ours(n)&&Read<uintptr_t>(p,0)!=inventoryTable)HideNamedDealerControls(p,depth+1);
+        void* next=Read<void*>(p,8);if(next==p)break;p=next;
+    }
+}
+static void RestoreNamedDealerControls(void* parent,unsigned depth=0){
+    if(!parent||depth>6)return;
+    RestoreTree(parent);
+    void* p=Read<void*>(parent,0x0c);
+    for(unsigned i=0;p&&i<256;i++){
+        if(Read<void*>(p,4)!=parent)break;
+        if(!Ours(Name(p))&&Read<uintptr_t>(p,0)!=inventoryTable)RestoreNamedDealerControls(p,depth+1);
+        void* next=Read<void*>(p,8);if(next==p)break;p=next;
+    }
+}
+static void ObserveMerchant(void* root){
+    if(!nativeClickPending||busyRequest||GetTickCount64()<nextRequest)return;
+    nativeClickPending=false;
+    unsigned sel=Read<unsigned>(root,0x3a4);
+    void* selectedItem=Read<void*>(root,0x4f4);
+    unsigned candidate=sel!=0xffffffffu&&selectedItem?Read<unsigned>(selectedItem,4):0;
+    char line[160];sprintf_s(line,"Native dealer selection: index=%u candidate=%u",sel,candidate);Log(line);
+    // This cached field is a candidate, not a proven archetype mapping.
+    // Only an exact server quote and visible item confirmation authorize BUY.
+    if(!candidate){notice=L"Native selection unavailable";return;}
+    previousNativeArch=candidate;chosenSide=1;chosenRow=0;
+    if(!RequestQuote(1,candidate))notice=L"Select item again";
+}
 static void RenderPair(void* root){
     if(!uiReady)return;
     if(context==1)RenderDealer(root);else RenderInventory(root);
     SetOwnVisible(root,true);
 }
 static void Leave(void* root){
-    if(root){RestoreTree(root);SetOwnVisible(root,false);}
+    if(root){if(context==1)RestoreNamedDealerControls(root);else RestoreTree(root);SetOwnVisible(root,false);}
     if(root==ownerRoot){CloseRequest();Invalidate();uiReady=false;needRefresh=false;ownerRoot=nullptr;}
 }
 static void UpdatePair(void* root,int type){
@@ -441,7 +550,7 @@ static void UpdatePair(void* root,int type){
     if(ownerRoot!=root||context!=type){
         // Do not dereference previously destroyed windows. Restore flags only
         // through callbacks on the current live tree.
-        saved.clear();CloseRequest();Invalidate();incomingPair=Pair();shown=Pair();
+        saved.clear();CloseRequest();Invalidate();incomingPair=Pair();shown=Pair();nativeClickPending=false;previousNativeArch=0;
         ownerRoot=root;context=type;category=0;pages2[0]=pages2[1]=1;uiReady=false;
         needRefresh=true;nextRequest=GetTickCount64()+150;
         Log(type==1?"Warehouse trade pair requested.":"Warehouse inventory pair requested.");
@@ -455,12 +564,13 @@ static void UpdatePair(void* root,int type){
         linked=Read<void*>(root,0x974);
         if(!RootType(linked,inventoryTable,"NN_Inventory")||Read<void*>(linked,0x360)!=root){uiReady=false;Invalidate();SetOwnVisible(root,false);return;}
     }
+    if(type==1)ObserveMerchant(root);
     RenderPair(root);
-    HideVanilla(root);
-    if(linked)HideVanilla(linked);
+    if(type==1){HideNamedDealerControls(root);if(linked)HideVanilla(linked);}
+    else HideVanilla(root);
 }
 static void BeforeUpdate(void* root,int type){
-    RestoreTree(root);
+    if(type==1)RestoreNamedDealerControls(root);else RestoreTree(root);
     if(type==1){
         void* linked=Read<void*>(root,0x974);
         if(RootType(linked,inventoryTable,"NN_Inventory")&&Read<void*>(linked,0x360)==root)RestoreTree(linked);
@@ -484,18 +594,27 @@ static bool HandleButton(void* self){
     if(!self||Read<uintptr_t>(self,0)!=buttonTable)return false;
     const char* n=Name(self);void* parent=Read<void*>(self,4);
     if(!Ours(n)){
-        // Suppress the original item/trade buttons while warehouse rows are
-        // displayed. Never route an old engine selection to a new row.
-        if(!uiReady||!ownerRoot)return false;
-        void* p=parent;
+        if(!uiReady||!ownerRoot||fault)return false;
+        void* p=parent;bool onRoot=false,onLinked=false;
         for(unsigned depth=0;p&&depth<8;depth++){
-            if(p==ownerRoot||((context==1)&&p==Read<void*>(ownerRoot,0x974))){
-                if(Prefix(n,"Inventory_Close")||Prefix(n,"Dealer_Close")||Prefix(n,"Close"))return false;
-                return true;
-            }
+            if(context==1&&p==Read<void*>(ownerRoot,0x974)){onLinked=true;break;}
+            if(p==ownerRoot){onRoot=true;break;}
             p=Read<void*>(p,4);
         }
-        return false;
+        if(!onRoot&&!onLinked)return false;
+        if(Prefix(n,"Inventory_Close")||Prefix(n,"Dealer_Close")||Prefix(n,"Close"))return false;
+        if(context!=1||onLinked)return true;
+        if(CentralTradeControl(n)){
+            // The old native transaction is not sent. The explicit warehouse
+            // confirmation uses the displayed server quote and quantity.
+            notice=L"Use warehouse confirmation";return true;
+        }
+        if(Prefix(n,"ItemButton")){
+            if(busyRequest)return true;
+            ClearSelection();nativeClickPending=true;
+            char line[100];sprintf_s(line,"Original merchant click: %.64s",n);Log(line);
+        }
+        return false; // All native merchant list/filter/scroll input survives.
     }
     if(fault||parent!=ownerRoot||!uiReady||!IsVisible(parent))return true;
     if(busyRequest)return true;
@@ -504,7 +623,13 @@ static bool HandleButton(void* self){
         category=n[9]-'0';pages2[0]=pages2[1]=1;needRefresh=true;Invalidate();return true;
     }
     if(!strncmp(n,"FLCW2_row",9)&&n[9]>='0'&&n[9]<='1'&&n[10]>='0'&&n[10]<='4'&&!n[11]){
-        int s=n[9]-'0',i=n[10]-'0';if(shown.valid&&i<(int)shown.sides[s].rows.size()){chosenSide=s;chosenRow=i;amount=1;}return true;
+        int s=n[9]-'0',i=n[10]-'0';
+        if(shown.valid&&i<(int)shown.sides[s].rows.size()){
+            if(context==1){
+                if(s==0){nativeClickPending=false;chosenSide=0;chosenRow=i;RequestQuote(0,shown.sides[0].rows[i].arch);}
+            }else{chosenSide=s;chosenRow=i;amount=1;}
+        }
+        return true;
     }
     if((Prefix(n,"FLCW2_prev")||Prefix(n,"FLCW2_next"))&&(n[10]=='0'||n[10]=='1')&&!n[11]){
         int s=n[10]-'0';bool next=Prefix(n,"FLCW2_next");
@@ -535,7 +660,10 @@ static int PairTest(){
         p+L"ROW|0|1008|40|20|R3Vu",p+L"END|1",p+L"PAIR_END"};
     for(size_t i=0;i<f.size()-1;i++){if(!AcceptFrame(f[i])||shown.valid)return 0;}
     if(!AcceptFrame(f.back())||!shown.valid||shown.sides[0].rows.size()!=1||shown.sides[1].rows.size()!=1)return 0;
-    chosenSide=1;chosenRow=0;if(Limit()!=40)return 0;
+    quoteRequest=true;quoteSide=1;quote.arch=1008;quote.mode=L"shop";request=id;busyRequest=true;actionRequest=false;
+    if(!AcceptFrame(p+L"BEGIN|shop|2|1|12|"+id+L"|1|0|0|100000|123456"))return 0;
+    if(!AcceptFrame(p+L"ROW|0|1008|40|20|R3Vu")||quote.valid)return 0;
+    if(!AcceptFrame(p+L"END|1")||Limit()!=40)return 0;
     Invalidate();request=id;busyRequest=true;actionRequest=false;incomingPair=Pair();
     if(!AcceptFrame(f[0])||AcceptFrame(p+L"PAIR_END")||shown.valid)return 0;
     CloseRequest();uiReady=false;return 1;
