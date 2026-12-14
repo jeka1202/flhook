@@ -1,0 +1,14 @@
+; Copy to PORTS_ENABLED.txt and uncomment selected candidates on a disposable
+; server. Leave original flhook_plugins/*.cfg in place. No "all" wildcard.
+; A candidate with only read-only diagnostics is not a replacement for the
+; native plugin. Read V05_MIGRATION.md before disabling a native plugin.
+; MarketFucker
+; PlayerControl
+; BalanceMagic
+; Cloak
+; Alley
+; NpcControl
+; DroneBays
+; MobileDocking
+; PlayerBases
+; Events
