@@ -155,7 +155,7 @@ namespace FLHook.NET {
         private static void WriteStatus() {
             try {
                 string nl=Environment.NewLine;
-                string status=nl+"FLHook.NET v0.4.1 | Generation "+generation+" | Auto reload: "+(autoReload?"ON":"OFF")+nl+
+                string status=nl+"FLHook.NET v0.4.2 | Generation "+generation+" | Auto reload: "+(autoReload?"ON":"OFF")+nl+
                     (active==null?"No active generation"+nl:active.PluginList())+
                     "  Experimental hooks: "+(subscriptions.Length==0?"none":String.Join(",",Array.ConvertAll(subscriptions,x=>x.ToString())))+nl+
                     "  cscommands - list commands | csreload - reload plugins"+nl+nl;
@@ -168,7 +168,7 @@ namespace FLHook.NET {
         private static void Controls() {
             if(pendingReport!=null&&PrintReport(pendingReport))pendingReport=null;
             int action=TakeControl();
-            if(action==6&&active!=null)ShowReport(Environment.NewLine+active.CommandList()+Environment.NewLine+"Local console: csplugins, cscommands, csreload, csautoon, csautooff, tempban, tempunban, tempbans"+Environment.NewLine);
+            if(action==6&&active!=null)ShowReport(Environment.NewLine+active.CommandList()+Environment.NewLine+"Local console: csplugins, cscommands, csreload, csautoon, csautooff, tempban, tempunban, tempbans, getstats"+Environment.NewLine);
             if(action==3||action==4) {
                 autoReload=action==3;
                 if(autoReload)File.WriteAllText(PathAt("AUTO_RELOAD.txt"),"enabled");
@@ -208,7 +208,7 @@ namespace FLHook.NET {
             try {
                 string reply=active.Admin(cmd,a,b);
                 if(reply==null)return 0;
-                ConsolePrint((reply.Length>2000?reply.Substring(0,2000):reply)+Environment.NewLine);
+                PrintReport(reply+Environment.NewLine);
                 return 1;
             }catch(Exception e){Bootstrap.Log("Admin command failed: "+e);ConsolePrint("ERR plugin command failed\n");return 1;}
         }
