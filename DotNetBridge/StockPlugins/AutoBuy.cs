@@ -95,6 +95,8 @@ public sealed class AutoBuy : Plugin {
         }catch(Exception e){Log("AutoBuy unavailable: "+e.Message);}
     }
     private string Settings(Player p){return Path.Combine(DataDirectory,IndustryData.CharacterKey(p)+".flags");}
+    private string HaltFile(string identity){return Path.Combine(DataDirectory,identity+".halt");}
+    private bool Halted(string identity){return halted.Contains(identity)||File.Exists(HaltFile(identity));}
     private int Flags(Player p){
         string file=Settings(p);if(!File.Exists(file))return 0;
         return IndustryData.Int(File.ReadAllText(file).Trim(),0,255);
@@ -109,7 +111,7 @@ public sealed class AutoBuy : Plugin {
             int flags=Flags(p);
             if(a.Length==0||a[0]=="info"){
                 foreach(string cat in Categories)p.Reply(cat+": "+(On(flags,cat)?"On":"Off"));
-                if(halted.Contains(IndustryData.CharacterKey(p)))p.Reply("AutoBuy stopped after a transaction error; contact administrator.");
+                if(Halted(IndustryData.CharacterKey(p)))p.Reply("AutoBuy stopped after a transaction error; contact administrator.");
                 return;
             }
             if(a.Length!=2||(a[1]!="on"&&a[1]!="off")){p.Reply("Usage: /autobuy <info|all|missiles|mines|torps|cd|cm|bb|munition|cloak> [on/off]");return;}
@@ -152,7 +154,7 @@ public sealed class AutoBuy : Plugin {
         return cart;
     }
     private void Buy(Player p,uint expectedBase,string identity){
-        if(!ready||!enabled||halted.Contains(identity))return;
+        if(!ready||!enabled||Halted(identity))return;
         try{
             if(p.InCharacterMenu||IndustryData.CharacterKey(p)!=identity||p.Location.BaseId!=expectedBase)return;
             int flags=Flags(p);if(flags==0)return;
@@ -188,7 +190,8 @@ public sealed class AutoBuy : Plugin {
                         if(!p.InCharacterMenu&&IndustryData.CharacterKey(p)==identity&&p.Location.BaseId==expectedBase&&
                            p.Cash==money-cost&&IndustryData.Count(p.Cargo,x.Key)==before)p.AddCash(cost);
                     }catch{}
-                    halted.Add(identity);Log("Transaction halted for "+identity+": "+e.Message);
+                    halted.Add(identity);try{IndustryData.AtomicText(HaltFile(identity),DateTime.UtcNow.ToString("O")+" "+e.Message);}catch(Exception logError){Log("Halt marker write failed: "+logError.Message);}
+                    Log("Transaction halted for "+identity+": "+e.Message);
                     try{p.SendMessage("AutoBuy paused after a transaction error; contact administrator.");}catch{}
                     break;
                 }
