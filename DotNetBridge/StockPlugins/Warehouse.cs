@@ -175,7 +175,7 @@ public sealed class Warehouse : Plugin {
                 throw new InvalidOperationException("Insufficient cargo hold");
         }
         int after=checked(before+(deposit?-n:n));
-        string character=p.Name,path=SavePath(p),tx=null;
+        string character=p.Name,path=SavePath(p),tx=null,result;
         if(!busy.Add(owner))throw new InvalidOperationException("Transfer already active");
         try{
             // Validate the real save format before creating any durable intent or changing cargo.
@@ -194,14 +194,16 @@ public sealed class Warehouse : Plugin {
             }else p.AddCargo(arch,n);
             ConfirmSave(p,owner,character,baseId,path,arch,after);
             store.Complete(owner,tx);
-            reply("OK "+(deposit?"Stored ":"Retrieved ")+n+" x "+label+" at "+baseName+".");
+            result="OK "+(deposit?"Stored ":"Retrieved ")+n+" x "+label+" at "+baseName+".";
         }catch(Exception e){
             if(tx==null)throw;
             // No replay or refund on uncertain engine results. A withdrawal is already
             // reserved and a deposit is not yet credited. Only offline reconciliation.
             Log("WAREHOUSE PENDING "+tx+" "+character+" "+e);
-            reply("ERR Transfer "+tx+" requires administrator reconciliation. Further transfers locked.");
+            result="ERR Transfer "+tx+" requires administrator reconciliation. Further transfers locked.";
         }finally{busy.Remove(owner);}
+        // Transport failure must not relabel a committed transfer as pending.
+        reply(result);
     }
     private void List(Player p,string owner,uint baseId,int page){
         var rows=store.List(owner,baseId,page);
