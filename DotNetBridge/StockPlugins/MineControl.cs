@@ -108,7 +108,9 @@ public sealed class MineControl : Plugin {
             if(File.Exists(stats))foreach(string line in File.ReadLines(stats)){
                 var x=IndustryData.Csv(line);uint id;
                 if(x.Length!=3||!UInt32.TryParse(x[0],out id)||id==0)continue;
-                Rule r;if(!zones.TryGetValue(id,out r))continue;
+                Rule r;if(!zones.TryGetValue(id,out r)){
+                    r=new Rule{Name=id.ToString(),Factor=.25,Maximum=100000,Reserve=100000,Recharge=1000};zones[id]=r;
+                }
                 r.Reserve=Math.Min(r.Maximum,IndustryData.Float(x[1],0,100000000));
                 r.Mined=IndustryData.Float(x[2],0,Single.MaxValue);
             }
