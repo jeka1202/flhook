@@ -32,10 +32,15 @@ if ($Remove) {
 }
 $backup = $ini+'.flclient-original'
 if (!(Test-Path -LiteralPath $backup)) { [IO.File]::Copy($ini,$backup,$false) }
-$tmp = $ini+'.flclient-'+[Guid]::NewGuid().ToString('N')+'.tmp'
+$operation = $ini+'.flclient-'+[Guid]::NewGuid().ToString('N')
+$tmp = $operation+'.tmp'
+$rollback = $operation+'.bak'
 try {
     [IO.File]::WriteAllBytes($tmp,$enc.GetBytes($next))
-    [IO.File]::Replace($tmp,$ini,$null)
+    # Windows PowerShell can marshal a null string as an empty path.
+    # Use an explicit unique backup in the same directory instead.
+    [IO.File]::Replace($tmp,$ini,$rollback)
+    if (Test-Path -LiteralPath $rollback) { Remove-Item -LiteralPath $rollback -Force -ErrorAction SilentlyContinue }
 } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } }
 if ($Remove) { Write-Host 'Probe disabled. Original ini backup preserved.' }
 else { Write-Host 'Probe installed. Launch the client and visit a dealer. See FLClientProbe.log.' }
