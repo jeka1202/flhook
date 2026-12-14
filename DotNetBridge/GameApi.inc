@@ -47,6 +47,30 @@ extern "C" int __stdcall FLBridge_Api(int op,unsigned id,const wchar_t* argument
         std::wstring arg=argument?argument:L"";
         ApiRecord r={};int code=0;
         switch(op) {
+        case ApiEquipAvailable: {
+            HMODULE module=GetModuleHandleW(L"server.dll");
+            r.a=engineVerified&&module&&GetProcAddress(module,"Server")&&GetProcAddress(module,"?ActivateEquip@IServerImpl@@UAEXIABUXActivateEquip@@@Z")?1:0;break;
+        }
+        case ApiEquipActivate: {
+            if(!Valid(id)||item<1||item>65535||value<0||value>1||!engineVerified)return -3;
+            unsigned ship=0,base=0;
+            code=Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetShip@Player@pub@@YAHABIAAI@Z")(id,ship);
+            if(code||!ship)return -3;
+            code=Engine<int(__cdecl*)(const unsigned&,unsigned&)>("?GetBase@Player@pub@@YAHABIAAI@Z")(id,base);
+            if(code||base)return -3;
+            std::list<HookCargo> cargo;int hold=0;
+            code=Hook<int(__cdecl*)(WS,std::list<HookCargo>&,int&)>(46)(IdText(id),cargo,hold);
+            if(code)return code;
+            bool mounted=false;for(const auto& c:cargo)if(c.slot==item&&c.mounted&&c.count>0&&!c.mission)mounted=true;
+            if(!mounted)return -3;
+            struct Activate {unsigned ship;unsigned short slot;bool on;};
+            static_assert(sizeof(Activate)==8&&offsetof(Activate,on)==6,"XActivateEquip layout");
+            Activate a={ship,(unsigned short)item,value!=0};
+            void* server=reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"server.dll"),"Server"));
+            if(!server)return -2;
+            Engine<void(__thiscall*)(void*,unsigned,const Activate&)>("?ActivateEquip@IServerImpl@@UAEXIABUXActivateEquip@@@Z")(server,id,a);
+            break;
+        }
         case ApiConnection: {
             if(!Valid(id))return 3;
             // DPN_CONNECTION_INFO, 23 DWORDs: size, latency, throughput, peak,
