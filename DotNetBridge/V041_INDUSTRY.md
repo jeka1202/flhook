@@ -1,0 +1,27 @@
+# FLHook.NET v0.4.1 — AutoBuy and MineControl candidate
+
+Based on v0.4.0. Two new C# source plugins; both default to disabled and require a reviewed common.dll ABI. Existing FLHook.dll and server.dll SHA256 pins are unchanged. Windows x86, .NET Framework 4.x.
+
+## Installation and ABI gate
+
+Stop FLServer, back up EXE/FLHook.NET, flhook_plugins/FLBridge.dll and accounts, extract into EXE, run FLHook.NET/UNBLOCK.bat. Do not replace any original engine DLL. Existing flhook_plugins/autobuy.cfg and minecontrol.cfg take precedence over Defaults. Do not run the same native and managed plugin together.
+
+The original plugins use internal common.dll structures and thiscall exports, which are not covered by the server.dll hash. Obtain the exact common.dll loaded by FLServer and have its exports, structure accesses and version reviewed. Only after that, put its lowercase SHA256 on one line in EXE/FLHook.NET/COMMON_SHA256.txt. A matching hash pins a reviewed file; it does NOT by itself prove ABI compatibility. No hash is supplied with this build because the real binary was not available. Restart FLServer to apply the hash. Missing/mismatched hash disables the industry API and mining interception; default game mining remains unchanged. Use a disposable test server before enabling these features in production.
+
+## AutoBuy
+
+Add managed_enabled = yes to [config] of autobuy.cfg once the common ABI is approved. Existing enabled = 0 still disables it. The original extra and stackable settings are supported. Commands: /autobuy info, /autobuy all on/off, /autobuy missiles on/off, mines, torps, cd, cm, bb (alias reload), munition, cloak; /autobuy* alias. Preferences persist per account + character; old HookExt settings are not migrated. Default preferences are OFF.
+
+On BaseEnter, deferred to the server thread tick, check actual base, character identity, original server market_misc.ini selling entries, minimum rank, actual base faction reputation, server market price, launcher projectile, ship battery/nanobot limits, per-ammo limits and stackable launcher counts. Apply managed purchase policies including CommodityLimit. Purchase only missing stock and only with sufficient hold and credits. Duplicate cart items use the highest applicable target (not sum). Verify money and cargo after every transaction. On an uncertain result, stop purchasing for that character, log it and retain a .halt file in the plugin data directory; an administrator should reconcile balances/cargo and delete the marker while stopped before reenabling. Refund only if same character and exact debit/no cargo change are confirmed. This is a guarded sequence, not an atomic engine transaction.
+
+Optional enforce_stackable = yes removes excess configured stackable ammo on launch; defaults OFF. The original native PlayerAutoRepair is incomplete (TODO price/debit, raw packet construction and unsafe health writes); automatic repair is deliberately not executed. Custom bases and dynamic market modifications are not covered. The original market parser did not check rank/sale flags; this port is deliberately stricter.
+
+## MineControl
+
+Add managed_enabled = yes to [MiningGeneral] of minecontrol.cfg after ABI approval. Original comma-separated [PlayerBonus] and [ZoneBonus] records and GenericFactor are supported. Default max valid collision processing = 8 per second per client/zone (MaxHitsPerSecond). Unconfigured zones use 0.25 zone factor, 100000 reserve, 1000/min recharge. Configured recharge/max columns are honored (the original source hardcodes these). Player bonuses check affiliation, ship, mounted equipment and actual mounted gun projectile. The original fallback player factor is 0.5. A valid bonus can direct ore to a targeted player in the same system within 1000 units. The server determines the asteroid field, zone and loot ID/count bounds from actual ship location and common.dll; client-supplied loot count/position are ignored. Pair mining requests with bounded, short-lived collision credits. Normal non-rock target collisions are not intercepted. Validate cargo capacity and commodity type again in the native direct space-only award API. This reproduces the original protocol-level event pairing with additional checks, not a proof that a client is cheat-free. Test ordering on real game clients.
+
+Mining reserves replenish by elapsed time and are saved each minute and on unload in the managed plugin data directory (mining_stats.txt); old native mining_stats.txt is not imported. /miningstatus shows current zone and reserve. No engine patching, native printminezones admin command not ported. Debug logging and native StatsPath are not reproduced. Reload cancels pending mining events. A crash can lose up to one minute of reserve accounting.
+
+## Test plan and boundaries
+
+CI uses synthetic FLHook, server and common DLLs matching the declared x86 ABI. Tests the existing regression suite, automatic purchase on docking, exact debit and missing-ammo count, no repeated purchase, default/non-rock behavior, rejected unpaired/wrong-projectile mining events, server zone and bounded award. This does not verify the layout of the actual common.dll or multiplayer client ordering. Before a production rollout, obtain the actual common.dll, verify its layout and run live tests (including full hold, low cash, rank/rep limits, multiple players, reload and reconnect). Do not claim full original plugin parity.
