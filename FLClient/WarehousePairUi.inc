@@ -581,7 +581,7 @@ static bool LeftEvent(void* self,int op,unsigned sender,unsigned value,int* resu
         // close; do not let a left click enter vanilla sell/equip paths.
         if(op==0x3e&&sender==(unsigned)Read<void*>(self,0x3d0))return false;
         if((op==0x1a||op==0x26)&&sender==(unsigned)Read<void*>(self,0x4d8))return false;
-        if(op==0x1a||op==0x26||op==0x2c||op==0x2d){*result=1;return true;}
+        if(op==0x1a||op==0x26||op==0x15||op==0x16||op==0x2c||op==0x2d||op==0x4f){*result=1;return true;}
         return false;
     }
     if(!WarehousePane(self))return false;
@@ -634,8 +634,8 @@ static void ClearNativeSelection(void* self){
 static void RestoreTransferAppearance(void* self){
     if(!Root(self))return;
     ControlOp(Read<void*>(self,0x384),0x1e,0x2143,0);
-    ControlOp(Read<void*>(self,0x9a0),0x1e,0xbc9,0);
-    ControlOp(Read<void*>(self,0x9a8),0x1e,0xbc8,0);
+    ControlOp(Read<void*>(self,0x9a0),0x1e,0xbc8,0);
+    ControlOp(Read<void*>(self,0x9a8),0x1e,0xbc9,0);
     ClearNativeSelection(self);
     WriteUi<unsigned>(self,0x3c4,0);
     WriteUi<unsigned>(self,0x3c8,0xffffffffu);
@@ -659,7 +659,9 @@ static void StopWarehouseKeys(){
     if(keyHook){UnhookWindowsHookEx(keyHook);keyHook=nullptr;}
 }
 static void UpdateTransferMode(void* self){
-    if(!keyHook){
+    static bool attempted=false;
+    if(!keyHook&&!attempted){
+        attempted=true;
         keyHook=SetWindowsHookExW(WH_GETMESSAGE,WarehouseKeys,nullptr,GetCurrentThreadId());
         Log(keyHook?"Warehouse F8 message hook installed.":"Warehouse F8 message hook unavailable; polling fallback.");
     }
@@ -712,7 +714,7 @@ static StockKey TransferKey(void* self){
     k.cash=*reinterpret_cast<const int*>(0x673364);k.withdraw=true;
     return k;
 }
-// Native cargo capacity helper 0x4c63e0: outputs used volume, total hold.
+// Native cargo capacity helper 0x4c63e0: first output total hold, second used volume.
 // Equipment lookup is the exact imported function used by the stock slider,
 // and +0x5c is the item's volume (verified in 0x480589).
 using EquipLookup=void*(__cdecl*)(unsigned);
@@ -724,7 +726,7 @@ static int FitInHold(void* self,unsigned arch,int cap){
     auto lookup=reinterpret_cast<EquipLookup>(*reinterpret_cast<uintptr_t*>(0x5c603c));
     void* equip=lookup(arch);if(!equip)return 0;
     float volume=Read<float>(equip,0x5c),used=0,total=0;
-    reinterpret_cast<GetCapacity>(0x4c63e0)(reinterpret_cast<unsigned char*>(inv)+0x330,&used,&total);
+    reinterpret_cast<GetCapacity>(0x4c63e0)(reinterpret_cast<unsigned char*>(inv)+0x330,&total,&used);
     if(!std::isfinite(volume)||!std::isfinite(used)||!std::isfinite(total)||volume<0||used<0||total<0)return 0;
     if(volume==0)return cap;
     double free=(std::max)(0.0,(double)total-(double)used);
@@ -792,9 +794,9 @@ static void PaintTransfer(void* self){
     const bool chosen=k.Valid();
     const unsigned priceControls[]={0x378,0x37c,0x380,0x9c0,0x9c4,0x9c8,0x9d8};
     for(unsigned off:priceControls)UiVisible(self,off,false);
-    UiVisible(self,0x9a0,false);UiVisible(self,0x9a4,false);
-    ControlOp(Read<void*>(self,0x9a8),0x1e,0x48a,0);
-    UiVisible(self,0x9a8,chosen);UiVisible(self,0x9ac,chosen);
+    UiVisible(self,0x9a8,false);UiVisible(self,0x9ac,false);
+    ControlOp(Read<void*>(self,0x9a0),0x1e,0x48a,0);
+    UiVisible(self,0x9a0,chosen);UiVisible(self,0x9a4,chosen);
     UiVisible(self,0x9b0,chosen);
     if(chosen){
         ControlOp(Read<void*>(self,0x9b0),0x03,0x32e,0);
@@ -808,8 +810,8 @@ static void PaintTransfer(void* self){
     }
     // Only enable action/slider after a matching live server quote.
     UiVisible(self,0x9b0,max>0);
-    UiVisible(self,0x9a8,max>0);UiVisible(self,0x9ac,max>0);
-    UiVisible(self,0x9b4,max>0);UiVisible(self,0x9b8,max>0);
+    UiVisible(self,0x9a0,max>0);UiVisible(self,0x9a4,max>0);
+    UiVisible(self,0x9b4,max==1);UiVisible(self,0x9b8,max>0);
     UiVisible(self,0x9bc,max>0);UiVisible(self,0x9cc,max>0);
     if(max>0){
         void* slider=Read<void*>(self,0x9b8);
@@ -927,14 +929,16 @@ static void PaintSale(void* self){
     if(!inv||!WarehousePane(inv))return;
     salePainting=true;painting=true;
     PaintWarehouse(inv);painting=false;
+    bool visible=false;for(auto x:stockVisible)if(x==saleArch)visible=true;
+    if(stockView.ready&&!stockView.refresh&&!visible){CancelSale();salePainting=false;return;}
     StockKey k=SaleKey(self);wanted=k;
     const Row* r=TransferRow(saleArch);
     bool chosen=r!=nullptr;
     // Native selected-row renderer filled the center model, price and name
     // through the shared +364..+37C pointers. Keep the original infocard.
     if(chosen)reinterpret_cast<void(__thiscall*)(void*,unsigned,unsigned)>(0x47ba90)(self,r->arch,0);
-    UiVisible(self,0x9a8,false);UiVisible(self,0x9ac,false);
-    ControlOp(Read<void*>(self,0x9a0),0x1e,0xbc9,0);
+    UiVisible(self,0x9a0,false);UiVisible(self,0x9a4,false);
+    ControlOp(Read<void*>(self,0x9a8),0x1e,0xbc9,0);
     ControlOp(Read<void*>(self,0x9b0),0x03,0x32f,0);
     const int max=SaleLimit(k);
     saleMaximum=max;
@@ -943,7 +947,7 @@ static void PaintSale(void* self){
     bool allowed=max>0;
     const unsigned selectedControls[]={0x364,0x368,0x36c,0x370,0x378,0x37c,0x9d0};
     for(unsigned off:selectedControls)UiVisible(self,off,chosen);
-    const unsigned actionControls[]={0x9a0,0x9a4,0x9b0,0x9b8,0x9bc,0x9c0,0x9c4,0x380,0x9c8,0x9cc,0x9d8};
+    const unsigned actionControls[]={0x9a8,0x9ac,0x9b0,0x9b8,0x9bc,0x9c0,0x9c4,0x380,0x9c8,0x9cc,0x9d8};
     for(unsigned off:actionControls)UiVisible(self,off,allowed);
     UiVisible(self,0x9b4,max==1);
     if(r){
@@ -952,7 +956,7 @@ static void PaintSale(void* self){
         swprintf_s(s,L"$%d",r->price);UiText(self,0x378,s);UiText(self,0x380,s);
     }
     if(allowed){
-        ControlOp(Read<void*>(self,0x9d8),0x1e,0x482,0);
+        ControlOp(Read<void*>(self,0x9d8),0x1e,0x481,0);
         void* slider=Read<void*>(self,0x9b8);
         ControlOp(slider,0x37,1,max);ControlOp(slider,0x38,saleAmount,0);
         WriteUi<unsigned>(self,0x988,saleAmount);
