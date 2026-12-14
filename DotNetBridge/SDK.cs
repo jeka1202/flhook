@@ -58,7 +58,7 @@ namespace FLHook.NET {
         Player=1,Players,Cash,AddCash,Send,Broadcast,SystemMessage,Cargo,AddCargo,RemoveCargo,
         Rep,SetRep,Save,Kick,KickReason,Ban,Kill,Beam,Group,EngineState,Reserved,SetReserved,
         BaseNickname,SystemNickname,ClientByShip,ClientByName,NPCSpawn,Stats,BaseHealth,
-        Position,Health,Shield,Target,Motion,RelativeHealth,PlayerIds,RemainingHold,XmlMessage,ResetRep,CharacterMenu,Connection,PlayerIP
+        Position,Health,Shield,Target,Motion,RelativeHealth,PlayerIds,RemainingHold,XmlMessage,ResetRep,CharacterMenu,Connection,PlayerIP,EquipAvailable,EquipActivate
     }
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
     internal struct Record {
