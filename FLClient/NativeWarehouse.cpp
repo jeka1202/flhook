@@ -50,7 +50,7 @@ bool SetText(void* p,const wchar_t* text){
     if(reinterpret_cast<uintptr_t>(method)!=0x58b360)return false;
     method(p,0x1d,reinterpret_cast<unsigned>(text),0);return true;
 }
-#include "WarehousePaneAudit.inc"
+#include "WarehousePairUi.inc"
 bool Match(uintptr_t p,const unsigned char* signature,size_t n){return memcmp(reinterpret_cast<void*>(p),signature,n)==0;}
 bool ReplaceSlot(uintptr_t address,uintptr_t expected,uintptr_t replacement){
     auto* slot=reinterpret_cast<PVOID volatile*>(address);
@@ -67,6 +67,7 @@ void Restore(){
     inventoryPatched=false;
     if(updatePatched)ReplaceSlot(dealerTable+0x2c,reinterpret_cast<uintptr_t>(&DealerUpdate),dealerUpdate);
 
+    if(buttonPatched)ReplaceSlot(buttonTable+0xb4,reinterpret_cast<uintptr_t>(&ButtonExecute),buttonExecute);
     updatePatched=buttonPatched=false;
 }
 bool Init(){
@@ -103,27 +104,15 @@ bool Init(){
     inventoryPatched=ReplaceSlot(inventoryTable+0x2c,inventoryUpdate,reinterpret_cast<uintptr_t>(&InventoryUpdate));
     if(inventoryPatched)updatePatched=ReplaceSlot(dealerTable+0x2c,dealerUpdate,reinterpret_cast<uintptr_t>(&DealerUpdate));
     if(!inventoryPatched||!updatePatched){Restore();Log("UI vtable installation rejected.");return false;}
-    Log("FLClient v0.3.1 pane audit ready. Original inventory and trade controls untouched.");return true;
+    buttonPatched=ReplaceSlot(buttonTable+0xb4,buttonExecute,reinterpret_cast<uintptr_t>(&ButtonExecute));
+    if(!buttonPatched){Restore();return false;}
+    Log("FLClient Warehouse paired native UI ready.");return true;
 }
 }
 extern "C" __declspec(dllexport) LONG __cdecl FLClientWarehouseStatus(){return status;}
 extern "C" __declspec(dllexport) int __cdecl FLClientWarehouseProtocolTest(){
     if(status!=-1)return 0;
-    try{
-        const std::wstring id=L"0123456789abcdef0123456789abcdef";
-        const std::wstring prefix=L"WH2|"+id+L"|";
-        mode=L"local";category=2;page=1;rows.clear();ticket.clear();
-        request=id;busyRequest=true;actionRequest=false;gotBegin=false;requestTime=GetTickCount64();
-        inbox={prefix+L"BEGIN|local|2|1|12|"+id+L"|1|0|0|100000|123456",prefix+L"ROW|0|1007|25|0|U2hpZWxk",prefix+L"END|1"};
-        ProcessFrames();
-        if(busyRequest||rows.size()!=1||rows[0].arch!=1007||rows[0].qty!=25||rows[0].name!=L"Shield"||ticket!=id)return 0;
-        rows.clear();ticket.clear();request=id;busyRequest=true;actionRequest=false;gotBegin=false;requestTime=GetTickCount64();
-        inbox={prefix+L"BEGIN|local|2|1|12|"+id+L"|2|0|0|100000|123456",prefix+L"ROW|0|1007|25|0|U2hpZWxk",prefix+L"END|2"};
-        ProcessFrames();
-        if(!busyRequest||!rows.empty())return 0;
-        CloseRequest();ticket.clear();
-        return 1;
-    }catch(...){return 0;}
+    try{return PairTest();}catch(...){return 0;}
 }
 BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID reserved){
     if(reason==DLL_PROCESS_ATTACH){
