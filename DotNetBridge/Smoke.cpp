@@ -365,6 +365,39 @@ int main(int argc,char** argv) {
         location(12,77);
         if(!user(42,L"/wh get fixture_ore 8")||whCount()!=10)return 107;
         if(!user(42,L"/wh put fixture_ore 0")||whCount()!=10)return 108;
+        // Buy from the real server-side WH2 protocol with no free hold.
+        whHold(0);
+        int beforeDirect=cashCount();
+        for(int category=0;category<5;category++){
+            auto page2=[&](const wchar_t* mode){
+                Sleep(110);clearFrames();
+                std::wstring cmd=L"/whui2 "+request+L" page "+mode+L" "+std::to_wstring(category)+L" 1";
+                if(!user(42,cmd.c_str()))return std::wstring();
+                return std::wstring(frames());
+            };
+            auto ticket2=[](const std::wstring& data){
+                auto i=data.find(L"|BEGIN|");if(i==std::wstring::npos)return std::wstring();
+                i+=7;
+                for(int j=0;j<4;j++){i=data.find(L'|',i);if(i==std::wstring::npos)return std::wstring();++i;}
+                return data.substr(i,data.find(L'|',i)-i);
+            };
+            auto shop=page2(L"shop");
+            auto token2=ticket2(shop);
+            int amount=category==0?500:2;
+            unsigned arch=1005+category;
+            if(token2.size()!=32||shop.find(L"|ROW|0|"+std::to_wstring(arch)+L"|")==std::wstring::npos)return 127+category;
+            std::wstring act=L"/whui2 "+request+L" act "+token2+L" "+std::to_wstring(arch)+L" "+std::to_wstring(amount);
+            int oldCash=cashCount();
+            Sleep(110);clearFrames();
+            if(!user(42,act.c_str())||std::wstring(frames()).find(L"|OK|")==std::wstring::npos||cashCount()!=oldCash-25*amount||whCount()!=10)return 132+category;
+            Sleep(110);clearFrames();
+            if(!user(42,act.c_str())||std::wstring(frames()).find(L"|ERROR|")==std::wstring::npos||cashCount()!=oldCash-25*amount)return 137+category;
+            auto stock2=page2(L"local");
+            if(stock2.find(L"|ROW|0|"+std::to_wstring(arch)+L"|"+std::to_wstring(category==0?507:2)+L"|0|")==std::wstring::npos)return 142+category;
+        }
+        if(cashCount()!=beforeDirect-12700||whCount()!=10)return 147;
+        whHold(50);
+        puts("PASS: WH2 five categories, purchase 500 units with zero hold, no cargo grant, exact persisted debit, one-use tickets");
         whFail();
         if(!user(42,L"/wh put fixture_ore 1")||whCount()!=9)return 109;
         if(!user(42,L"/wh get fixture_ore 1")||whCount()!=9)return 110;
