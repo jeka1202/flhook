@@ -104,6 +104,7 @@ static void __stdcall Raw8(const void* p0,unsigned p1) {
 }
 static void __stdcall Raw9(const void* p0,unsigned p1) {
     returncode=DEFAULT_RETURNCODE;
+    CaptureMovement(p0,p1);
     if(RawInterested(9)) {
         RawPayload p={9,2,2,0,{0,(uint64_t)p1}};
         if(DispatchRaw(p) && false)returncode=SKIPPLUGINS_NOFUNCTIONCALL;
@@ -1429,7 +1430,7 @@ static void AddRawHooks(PLUGIN_INFO* p) {
     // Numeric IDs, one per line; missing file = none. Only registered wrappers are usable.
     std::wstring path=Directory(moduleHandle)+L"..\\FLHook.NET\\HOOKS.txt";
     // Bounded purchase policy hooks are part of the normal bridge.
-    rawEnabled[7]=rawEnabled[46]=rawEnabled[66]=rawEnabled[86]=rawEnabled[88]=true;
+    rawEnabled[9]=rawEnabled[7]=rawEnabled[46]=rawEnabled[66]=rawEnabled[86]=rawEnabled[88]=true;
     FILE* f=nullptr;if(!_wfopen_s(&f,path.c_str(),L"rt")&&f){
         char line[128];while(fgets(line,sizeof(line),f)){
             char* end=nullptr;long id=strtol(line,&end,10);
