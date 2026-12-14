@@ -82,12 +82,19 @@ namespace FLHook.NET {
         public uint BaseId, SystemId, ArchetypeId;
         public string BaseName, Nickname;
         public long Quantity;
+        public int Category;
     }
     public sealed class WarehouseTransfer {
         public string Id,Owner,Character,BaseName,Nickname,Created;
         public uint BaseId,SystemId,ArchetypeId;
         public int Count,Before,After;
         public bool Deposit;
+        public int Category;
+    }
+    public sealed class WarehousePurchase {
+        public string Id,Owner,Character,BaseName,Nickname,Created;
+        public uint BaseId,SystemId,ArchetypeId;
+        public int Count,Category,BeforeCash,AfterCash;
     }
     // Stock belongs to the server account, not the reusable client ID or character name.
     // Every unresolved engine transfer holds an account-wide lock in the persistent database.
@@ -110,6 +117,14 @@ namespace FLHook.NET {
                     db.Run("CREATE TABLE IF NOT EXISTS warehouse_transfer (id TEXT PRIMARY KEY, owner TEXT NOT NULL, character TEXT NOT NULL, base_id INTEGER NOT NULL, system_id INTEGER NOT NULL, arch_id INTEGER NOT NULL, base_name TEXT NOT NULL, nickname TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 100000), direction INTEGER NOT NULL CHECK(direction IN (0,1)), before_count INTEGER NOT NULL, after_count INTEGER NOT NULL, created TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('prepared','committed','cancelled')), finished TEXT)");
                     db.Run("CREATE UNIQUE INDEX IF NOT EXISTS warehouse_one_pending ON warehouse_transfer(owner) WHERE state='prepared'");
                     db.Run("CREATE INDEX IF NOT EXISTS warehouse_history ON warehouse_transfer(owner,created)");
+                    // Additive migration: v0.2 warehouses contained commodities only.
+                    if(!db.Run("PRAGMA table_info(warehouse_stock)").Exists(r=>r[1]=="category"))
+                        db.Run("ALTER TABLE warehouse_stock ADD COLUMN category INTEGER NOT NULL DEFAULT 0 CHECK(category BETWEEN 0 AND 4)");
+                    if(!db.Run("PRAGMA table_info(warehouse_transfer)").Exists(r=>r[1]=="category"))
+                        db.Run("ALTER TABLE warehouse_transfer ADD COLUMN category INTEGER NOT NULL DEFAULT 0 CHECK(category BETWEEN 0 AND 4)");
+                    db.Run("CREATE TABLE IF NOT EXISTS warehouse_purchase(id TEXT PRIMARY KEY,owner TEXT NOT NULL,character TEXT NOT NULL,base_id INTEGER NOT NULL,system_id INTEGER NOT NULL,arch_id INTEGER NOT NULL,base_name TEXT NOT NULL,nickname TEXT NOT NULL,quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 100000),category INTEGER NOT NULL CHECK(category BETWEEN 0 AND 4),before_cash INTEGER NOT NULL,after_cash INTEGER NOT NULL CHECK(after_cash>=0 AND after_cash<before_cash),created TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('prepared','committed')),finished TEXT)");
+                    db.Run("CREATE UNIQUE INDEX IF NOT EXISTS warehouse_one_pending_purchase ON warehouse_purchase(owner) WHERE state='prepared'");
+                    db.Run("CREATE INDEX IF NOT EXISTS warehouse_category ON warehouse_stock(owner,base_id,category,nickname)");
                     return 0;
                 });
             }
@@ -127,19 +142,19 @@ namespace FLHook.NET {
             return rows.Count==0?0:Long(rows[0][0]);
         }
         public long Quantity(string owner,uint b,uint arch){using(var db=new EconomyDb(file))return Balance(db,owner,b,arch);}
-        public WarehouseLine[] List(string owner,uint b,int page){
-            if(page<1||page>100000)throw new ArgumentOutOfRangeException("page");
+        public WarehouseLine[] List(string owner,uint b,int page,int category=-1,int pageSize=20){
+            if(page<1||page>100000||category< -1||category>4||pageSize<1||pageSize>20)throw new ArgumentOutOfRangeException("page");
             using(var db=new EconomyDb(file)){
-                var rows=db.Run("SELECT base_id,system_id,arch_id,base_name,nickname,quantity FROM warehouse_stock WHERE owner=? AND quantity>0 AND (?=0 OR base_id=?) ORDER BY base_name,base_id,nickname,arch_id LIMIT 20 OFFSET ?",owner,b,b,(page-1)*20);
+                var rows=db.Run("SELECT base_id,system_id,arch_id,base_name,nickname,quantity,category FROM warehouse_stock WHERE owner=? AND quantity>0 AND (?=0 OR base_id=?) AND (?<0 OR category=?) ORDER BY base_name,base_id,nickname,arch_id LIMIT ? OFFSET ?",owner,b,b,category,category,pageSize,(page-1)*pageSize);
                 var list=new List<WarehouseLine>();
-                foreach(var r in rows)list.Add(new WarehouseLine{BaseId=UInt(r[0]),SystemId=UInt(r[1]),ArchetypeId=UInt(r[2]),BaseName=r[3],Nickname=r[4],Quantity=Long(r[5])});
+                foreach(var r in rows)list.Add(new WarehouseLine{BaseId=UInt(r[0]),SystemId=UInt(r[1]),ArchetypeId=UInt(r[2]),BaseName=r[3],Nickname=r[4],Quantity=Long(r[5]),Category=(int)Long(r[6])});
                 return list.ToArray();
             }
         }
         private static WarehouseTransfer FromRow(string[] r){
-            return new WarehouseTransfer{Id=r[0],Owner=r[1],Character=r[2],BaseId=UInt(r[3]),SystemId=UInt(r[4]),ArchetypeId=UInt(r[5]),BaseName=r[6],Nickname=r[7],Count=(int)Long(r[8]),Deposit=r[9]=="1",Before=(int)Long(r[10]),After=(int)Long(r[11]),Created=r[12]};
+            return new WarehouseTransfer{Id=r[0],Owner=r[1],Character=r[2],BaseId=UInt(r[3]),SystemId=UInt(r[4]),ArchetypeId=UInt(r[5]),BaseName=r[6],Nickname=r[7],Count=(int)Long(r[8]),Deposit=r[9]=="1",Before=(int)Long(r[10]),After=(int)Long(r[11]),Created=r[12],Category=(int)Long(r[13])};
         }
-        private const string Fields="id,owner,character,base_id,system_id,arch_id,base_name,nickname,quantity,direction,before_count,after_count,created";
+        private const string Fields="id,owner,character,base_id,system_id,arch_id,base_name,nickname,quantity,direction,before_count,after_count,created,category";
         public WarehouseTransfer[] Pending(string owner){
             using(var db=new EconomyDb(file)){
                 var rows=db.Run("SELECT "+Fields+" FROM warehouse_transfer WHERE state='prepared' AND (?='' OR owner=?) ORDER BY created LIMIT 100",owner,owner);
@@ -148,16 +163,17 @@ namespace FLHook.NET {
         }
         public string Prepare(WarehouseTransfer x){
             if(x==null||String.IsNullOrEmpty(x.Owner)||String.IsNullOrEmpty(x.Character)||x.BaseId==0||x.ArchetypeId==0||
-               x.Count<1||x.Count>MaxTransfer||x.Before<0||x.After<0||
+               x.Count<1||x.Count>MaxTransfer||x.Category<0||x.Category>4||x.Before<0||x.After<0||
                x.After!=(long)x.Before+(x.Deposit?-x.Count:x.Count))throw new ArgumentException("Invalid transfer");
             using(var db=new EconomyDb(file))return db.Transaction<string>(()=>{
-                if(db.Run("SELECT id FROM warehouse_transfer WHERE owner=? AND state='prepared'",x.Owner).Count!=0)
+                if(Locked(db,x.Owner))
                     throw new InvalidOperationException("Unresolved warehouse transaction; contact administrator");
+                CheckCategory(db,x.Owner,x.BaseId,x.ArchetypeId,x.Category);
                 long quantity=Balance(db,x.Owner,x.BaseId,x.ArchetypeId);
                 if(x.Deposit&&quantity>MaxQuantity-x.Count)throw new InvalidOperationException("Warehouse quantity limit");
                 if(!x.Deposit&&quantity<x.Count)throw new InvalidOperationException("Not enough stock at this base");
                 string id=Guid.NewGuid().ToString("N"),utc=DateTime.UtcNow.ToString("O",CultureInfo.InvariantCulture);
-                db.Run("INSERT INTO warehouse_transfer("+Fields+",state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'prepared')",id,x.Owner,x.Character,x.BaseId,x.SystemId,x.ArchetypeId,x.BaseName,x.Nickname,x.Count,x.Deposit?1:0,x.Before,x.After,utc);
+                db.Run("INSERT INTO warehouse_transfer("+Fields+",state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'prepared')",id,x.Owner,x.Character,x.BaseId,x.SystemId,x.ArchetypeId,x.BaseName,x.Nickname,x.Count,x.Deposit?1:0,x.Before,x.After,utc,x.Category);
                 if(!x.Deposit)db.Run("UPDATE warehouse_stock SET quantity=quantity-? WHERE owner=? AND base_id=? AND arch_id=?",x.Count,x.Owner,x.BaseId,x.ArchetypeId);
                 return id;
             });
@@ -169,10 +185,49 @@ namespace FLHook.NET {
                 var x=FromRow(rows[0]);
                 if(x.Deposit){
                     if(Balance(db,x.Owner,x.BaseId,x.ArchetypeId)>MaxQuantity-x.Count)throw new InvalidOperationException("Warehouse quantity limit");
-                    db.Run("INSERT OR IGNORE INTO warehouse_stock VALUES(?,?,?,?,?,?,0)",x.Owner,x.BaseId,x.SystemId,x.ArchetypeId,x.BaseName,x.Nickname);
+                    db.Run("INSERT OR IGNORE INTO warehouse_stock(owner,base_id,system_id,arch_id,base_name,nickname,quantity,category) VALUES(?,?,?,?,?,?,0,?)",x.Owner,x.BaseId,x.SystemId,x.ArchetypeId,x.BaseName,x.Nickname,x.Category);
                     db.Run("UPDATE warehouse_stock SET quantity=quantity+? WHERE owner=? AND base_id=? AND arch_id=?",x.Count,x.Owner,x.BaseId,x.ArchetypeId);
                 }
                 db.Run("UPDATE warehouse_transfer SET state='committed',finished=? WHERE id=? AND state='prepared'",DateTime.UtcNow.ToString("O",CultureInfo.InvariantCulture),id);
+                return 0;
+            });
+        }
+
+        private static bool Locked(EconomyDb db,string owner){
+            return db.Run("SELECT id FROM warehouse_transfer WHERE owner=? AND state='prepared' UNION ALL SELECT id FROM warehouse_purchase WHERE owner=? AND state='prepared' LIMIT 1",owner,owner).Count!=0;
+        }
+        public bool HasPending(string owner){using(var db=new EconomyDb(file))return Locked(db,owner);}
+        public string[] PendingPurchases(string owner){
+            using(var db=new EconomyDb(file)){
+                return db.Run("SELECT id,character,base_name,nickname,quantity,before_cash,after_cash,created FROM warehouse_purchase WHERE state='prepared' AND (?='' OR owner=?) ORDER BY created LIMIT 100",owner,owner).ConvertAll(r=>String.Join(" | ",r)).ToArray();
+            }
+        }
+        private static void CheckCategory(EconomyDb db,string owner,uint b,uint arch,int category){
+            var rows=db.Run("SELECT category FROM warehouse_stock WHERE owner=? AND base_id=? AND arch_id=?",owner,b,arch);
+            if(rows.Count!=0&&Long(rows[0][0])!=category)throw new InvalidOperationException("Item category changed; administrator review required");
+        }
+        public string PreparePurchase(WarehousePurchase x){
+            if(x==null||String.IsNullOrEmpty(x.Owner)||String.IsNullOrEmpty(x.Character)||x.BaseId==0||x.ArchetypeId==0||x.Count<1||x.Count>MaxTransfer||x.Category<0||x.Category>4||x.AfterCash<0||x.BeforeCash<=x.AfterCash)
+                throw new ArgumentException("Invalid warehouse purchase");
+            using(var db=new EconomyDb(file))return db.Transaction<string>(()=>{
+                if(Locked(db,x.Owner))throw new InvalidOperationException("Unresolved warehouse operation");
+                CheckCategory(db,x.Owner,x.BaseId,x.ArchetypeId,x.Category);
+                if(Balance(db,x.Owner,x.BaseId,x.ArchetypeId)>MaxQuantity-x.Count)throw new InvalidOperationException("Warehouse quantity limit");
+                string id=Guid.NewGuid().ToString("N");
+                db.Run("INSERT INTO warehouse_purchase(id,owner,character,base_id,system_id,arch_id,base_name,nickname,quantity,category,before_cash,after_cash,created,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'prepared')",id,x.Owner,x.Character,x.BaseId,x.SystemId,x.ArchetypeId,x.BaseName,x.Nickname,x.Count,x.Category,x.BeforeCash,x.AfterCash,DateTime.UtcNow.ToString("O",CultureInfo.InvariantCulture));
+                return id;
+            });
+        }
+        public void CompletePurchase(string owner,string id){
+            using(var db=new EconomyDb(file))db.Transaction<int>(()=>{
+                var rows=db.Run("SELECT base_id,system_id,arch_id,base_name,nickname,quantity,category FROM warehouse_purchase WHERE id=? AND owner=? AND state='prepared'",id,owner);
+                if(rows.Count!=1)throw new InvalidOperationException("No prepared purchase");
+                var x=rows[0];uint b=UInt(x[0]),sys=UInt(x[1]),arch=UInt(x[2]);long n=Long(x[5]);int category=(int)Long(x[6]);
+                CheckCategory(db,owner,b,arch,category);
+                if(Balance(db,owner,b,arch)>MaxQuantity-n)throw new InvalidOperationException("Warehouse quantity limit");
+                db.Run("INSERT OR IGNORE INTO warehouse_stock(owner,base_id,system_id,arch_id,base_name,nickname,quantity,category) VALUES(?,?,?,?,?,?,0,?)",owner,b,sys,arch,x[3],x[4],category);
+                db.Run("UPDATE warehouse_stock SET quantity=quantity+? WHERE owner=? AND base_id=? AND arch_id=?",n,owner,b,arch);
+                db.Run("UPDATE warehouse_purchase SET state='committed',finished=? WHERE id=? AND state='prepared'",DateTime.UtcNow.ToString("O",CultureInfo.InvariantCulture),id);
                 return 0;
             });
         }
