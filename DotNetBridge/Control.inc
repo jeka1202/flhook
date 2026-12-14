@@ -10,7 +10,7 @@ static bool __cdecl ConsoleControl(void* cmd,const std::wstring& token) {
     else if(token==L"csautoon")action=3;
     else if(token==L"csautooff")action=4;
     else if(token==L"cscommands")action=6;
-    else if(token==L"tempban"||token==L"tempunban"||token==L"tempbans")action=5;
+    else if(token==L"tempban"||token==L"tempunban"||token==L"tempbans"||token==L"getstats")action=5;
     else return false;
 #ifndef BRIDGE_SMOKE_TEST
     FARPROC expected=GetProcAddress(hookModule,"?DoPrint@CConsole@@UAEXABV?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@@Z");
@@ -23,7 +23,7 @@ static bool __cdecl ConsoleControl(void* cmd,const std::wstring& token) {
         try{
             std::wstring a,b;
 #ifndef BRIDGE_SMOKE_TEST
-            if(token!=L"tempbans") {
+            if(token!=L"tempbans"&&token!=L"getstats") {
                 a=Hook<std::wstring(__thiscall*)(void*,unsigned)>(5)(cmd,1);
                 b=Hook<std::wstring(__thiscall*)(void*,unsigned)>(8)(cmd,2);
             }
