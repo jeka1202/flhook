@@ -174,7 +174,11 @@ static int transferMaximum=0;
 static void UpdateTransferMode(void* self);
 static void PrepareTransfer(void* self);
 static void PaintTransfer(void* self);
-static bool IsTransfer(void* self){return transferMode&&self&&self==transferRoot;}
+static void RestoreTransferAppearance(void* self);
+static bool IsTransfer(void* self){
+    return transferMode&&self&&self==transferRoot&&Read<uintptr_t>(self,0)==dealerTable&&
+           Read<unsigned>(self,0x978)==1&&(Read<unsigned char>(self,0x6c)&1)!=0;
+}
 
 // Read-only warehouse data adapter. A complete sequence of server pages is
 // committed atomically. The display never becomes an actual cargo list.
@@ -404,7 +408,16 @@ void __fastcall StockBuyHook(void* self,void*,unsigned n){
 }
 static void BeforeStock(void* self){
     updatingDealer=nullptr;
-    if(!Root(self)||(Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1)return;
+    if(!Root(self))return;
+    if((Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1){
+        if(transferMode&&transferRoot==self){
+            if(Read<unsigned>(self,0x978)==1)RestoreTransferAppearance(self);
+            transferMode=false;transferArch=0;transferMaximum=0;
+            if(busyRequest&&!actionRequest){CloseRequest();if(pageRequest)RetryView();pageRequest=false;}
+            DropOffer();
+        }
+        return;
+    }
     ProcessStock();
     ULONGLONG now=GetTickCount64();
     unsigned currentBase=*reinterpret_cast<const unsigned*>(0x66873c);
