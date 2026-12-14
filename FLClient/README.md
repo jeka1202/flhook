@@ -1,0 +1,13 @@
+# FLClient.NET native probe v0.1
+
+Read-only native UI experiment for the exact Discovery executable supplied by the user. No original game files are bundled. This is NOT a working warehouse screen yet. Server transport is separately compiled and tested in dotnet-warehouse-ui-v01.
+
+With client and server closed, extract into the client EXE directory. Run INSTALL_PROBE.bat. The installer verifies both Freelancer.exe and dacom.dll SHA256 and adds a line to dacom.ini [Libraries]. It saves dacom.ini.flclient-original and leaves dacomsrv.ini and executable files untouched. Start the game normally, dock, open Commodity Trader or Equipment Dealer (NN_Dealer). Look for a small native arrow with "Warehouse [TEST]" near the lower area. Click it: the native label should change to "Warehouse: native click OK". Close and reopen the dealer and try another base. Send a screenshot and FLClientProbe.log. Placement and actual rendering require live confirmation. If the client crashes or the UI overlaps, close it and run REMOVE_PROBE.bat.
+
+## Static binary evidence
+
+Freelancer.exe SHA256 74e21e7ee177d605f73361149d552381ebd8693b6ac25dcc4e110677ba778f9a, PE32 x86, preferred base 0x400000, SizeOfImage 0x286000. Nonstandard timestamp is not a reliable release date. RTTI identifies NN_Dealer vtable 0x5D192C and update slot +0x2C -> 0x47FEF0; ButtonControl vtable 0x5E15F4 and execute slot +0xB4 -> 0x55A660; TextControl vtable 0x5E4F24 and perform slot +0xA8 -> 0x58B360. Native button constructor 0x5A0C90 cleans 0x3C argument bytes; text constructor 0x5A0E30 cleans 0x2C. Native names and inv_sellarrow.3db path are present in the supplied executable. DACOM invokes LoadLibraryA at 0x065B2683; existing dsupdate.dll is in [Libraries] and has no exports. Discovery.dll and DsyAddition.dll are listed as resource libraries. FLUF independently documents similar native controls; this probe uses two targeted vtable slots, not the global FLUF hook set.
+
+The DLL checks executable name, PE header, signatures and original slots; it refuses mismatched or already modified code. It patches only two slots in memory, restores them on explicit unload, and never edits executable files. Child controls belong to the original parent; it does not cache pointers across windows. It intercepts only its own button. No network requests or economy mutations. x86, Win7 target APIs, no extra framework. CI compiles and tests rejection in an unsupported host, not real-game rendering or Win7.
+
+Next: actual client WH1 send/receive and native inventory rows after verifying the visual proof. Do not enable ui_enabled for this probe.
