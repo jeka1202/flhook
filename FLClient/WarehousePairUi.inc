@@ -140,10 +140,10 @@ struct StockKey {
     void* dealer=nullptr;
     unsigned good=0,arch=0,baseId=0;
     int price=0,cash=0;
-    bool withdraw=false;
+    bool withdraw=false,sell=false;
     bool Valid() const {return dealer&&good&&arch&&baseId&&(withdraw?price==0:price>0)&&cash>=0;}
     bool operator==(const StockKey& b) const {
-        return dealer==b.dealer&&good==b.good&&arch==b.arch&&baseId==b.baseId&&price==b.price&&cash==b.cash&&withdraw==b.withdraw;
+        return dealer==b.dealer&&good==b.good&&arch==b.arch&&baseId==b.baseId&&price==b.price&&cash==b.cash&&withdraw==b.withdraw&&sell==b.sell;
     }
 };
 struct StockQuote {
@@ -167,6 +167,21 @@ static ULONGLONG lastDealerTick=0,nextSend=0;
 static bool uncertain=false;
 static int lastReportedMax=-1;
 static bool transferMode=false,transferKeyDown=false,transferPainting=false;
+static bool salePainting=false;
+static void* saleRoot=nullptr;
+static unsigned saleArch=0,saleAmount=1,stockVisible[5]={};
+static int saleMaximum=0;
+static HHOOK keyHook=nullptr;
+static volatile LONG keyToggle=0;
+static ULONGLONG lastToggle=0;
+static bool IsSale(void* self){
+    return saleArch&&self&&saleRoot==self&&!transferMode&&Read<uintptr_t>(self,0)==dealerTable&&
+           Read<unsigned>(self,0x978)==1&&(Read<unsigned char>(self,0x6c)&1)!=0;
+}
+static void PaintSale(void* self);
+static void SelectSale(void* self,unsigned arch);
+static void CancelSale();
+static bool SaleEvent(void* self,int op,unsigned sender,unsigned value,int* result);
 static void* transferRoot=nullptr;
 static unsigned transferArch=0,transferScroll=0,transferAmount=1;
 static unsigned transferVisible[5]={};
@@ -265,7 +280,7 @@ static bool StockMode(void* p){
 }
 static StockKey MakeKey(void* p,unsigned good){
     StockKey k;
-    if(!good||!StockMode(p)||IsTransfer(p))return k;
+    if(!good||!StockMode(p)||IsTransfer(p)||IsSale(p))return k;
     void* linked=Read<void*>(p,0x974);
     if(!linked||Read<uintptr_t>(linked,0)!=inventoryTable||Read<void*>(linked,0x360)!=p)return k;
     HMODULE common=GetModuleHandleW(L"common.dll");
@@ -281,7 +296,9 @@ static StockKey MakeKey(void* p,unsigned good){
 static int QuotedLimit(const StockQuote& q,const StockKey& k,ULONGLONG now){
     if(!q.valid||!k.Valid()||!(q.key==k)||q.token.empty()||now-q.when>=105000)return 0;
     long long limit=(std::min<long long>)(q.limit,q.qty);
-    return (int)(k.withdraw?limit:(std::min<long long>)(limit,k.cash/k.price));
+    if(k.withdraw)return (int)limit;
+    long long cashCap=k.sell?(2147483647LL-k.cash)/k.price:k.cash/k.price;
+    return (int)(std::min<long long>)(limit,cashCap);
 }
 static void DropOffer(){offer=StockQuote();lastReportedMax=-1;}
 static void DropOfferForList(){DropOffer();}
@@ -306,7 +323,7 @@ static bool ParseStock(const std::vector<std::wstring>& a){
     if(actionRequest)return false;
     long long cat,p,b,n,m,pending,lim,cash,idx,arch,qty,price;
     if(a[2]==L"BEGIN"){
-        if(offer.begun||a.size()!=13||a[3]!=(requested.withdraw?L"local":L"shop")||
+        if(offer.begun||a.size()!=13||a[3]!=(requested.withdraw?L"local":requested.sell?L"sell":L"shop")||
            !Num(a[4],0,cat)||!Num(a[5],1,p)||p!=1||
            !Num(a[6],0xffffffffLL,b)||b!=requested.baseId||
            !Hex(a[7])||!Num(a[8],1,n)||n!=1||
@@ -320,7 +337,7 @@ static bool ParseStock(const std::vector<std::wstring>& a){
            !Num(a[3],0,idx)||!Num(a[4],0xffffffffLL,arch)||arch!=requested.arch||
            !Num(a[5],(std::numeric_limits<long long>::max)(),qty)||qty<=0||
            !Num(a[6],2147483647LL,price)||price!=requested.price)return false;
-        if(!requested.withdraw&&(qty>offer.limit||qty>requested.cash/requested.price))return false;
+        if(!requested.withdraw&&!requested.sell&&(qty>offer.limit||qty>requested.cash/requested.price))return false;
         offer.qty=qty;offer.row=true;return true;
     }
     if(a[2]==L"END"){
@@ -351,10 +368,10 @@ static void ProcessStock(){
     }
 }
 static void ScheduleStock(){
-    if(!wanted.Valid()||(!wanted.withdraw&&wanted.cash<wanted.price)||busyRequest||uncertain||GetTickCount64()<nextSend)return;
+    if(!wanted.Valid()||(!wanted.withdraw&&!wanted.sell&&wanted.cash<wanted.price)||busyRequest||uncertain||GetTickCount64()<nextSend)return;
     if(QuotedLimit(offer,wanted,GetTickCount64())>0)return;
     DropOffer();requested=wanted;nextSend=GetTickCount64()+250;
-    if(Begin(std::wstring(requested.withdraw?L"select local ":L"select shop ")+std::to_wstring(requested.arch),false))LogKey(requested.withdraw?"Transfer quote requested":"Stock quote requested",requested,0);
+    if(Begin(std::wstring(requested.withdraw?L"select local ":requested.sell?L"select sell ":L"select shop ")+std::to_wstring(requested.arch),false))LogKey(requested.withdraw?"Transfer quote requested":requested.sell?"Sale quote requested":"Stock quote requested",requested,0);
     else nextSend=GetTickCount64()+3000;
 }
 static int ComputeStockMax(void* self,unsigned good,int* reason,int original){
@@ -385,7 +402,7 @@ static bool TargetPurchase(void* inv){
 // For a targeted purchase NEVER call the original routine after sending (or
 // failing to send) WH2: it would debit cash/add cargo a second time.
 static bool RoutePurchase(void* inv,unsigned n){
-    if(inv&&Read<uintptr_t>(inv,0)==inventoryTable&&IsTransfer(Read<void*>(inv,0x360))){Log("Native purchase suppressed in Transfer mode.");return true;}
+    if(inv&&Read<uintptr_t>(inv,0)==inventoryTable&&(IsTransfer(Read<void*>(inv,0x360))||IsSale(Read<void*>(inv,0x360)))){Log("Native purchase suppressed in Transfer mode.");return true;}
     if(!TargetPurchase(inv))return false;
     if(fault||busyRequest||uncertain||!n){Log("Stock buy blocked: no fresh authorization or action pending.");return true;}
     void* p=Read<void*>(inv,0x360);
@@ -410,6 +427,7 @@ static void BeforeStock(void* self){
     updatingDealer=nullptr;
     if(!Root(self))return;
     if((Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1){
+        if(saleRoot==self&&saleArch)CancelSale();
         if(transferMode&&transferRoot==self){
             if(Read<unsigned>(self,0x978)==1)RestoreTransferAppearance(self);
             transferMode=false;transferArch=0;transferMaximum=0;
@@ -424,17 +442,19 @@ static void BeforeStock(void* self){
     if(previousDealer!=self||now-lastDealerTick>2000||stockView.base!=currentBase){
         if(busyRequest&&!actionRequest){CloseRequest();pageRequest=false;}
         if(!busyRequest)DropOffer();
+        CancelSale();
         ResetView(self,currentBase);
         previousDealer=self;lastReportedMax=-1;
     }
     lastDealerTick=now;
     UpdateTransferMode(self);
     wanted=StockKey();updatingDealer=self;
-    if(IsTransfer(self))PrepareTransfer(self);
+    if(IsTransfer(self)||IsSale(self))PrepareTransfer(self);
 }
 static void AfterStock(){
     updatingDealer=nullptr;
     if(IsTransfer(previousDealer))PaintTransfer(previousDealer);
+    else if(IsSale(previousDealer))PaintSale(previousDealer);
     if(ScheduleView())return;
     if(!wanted.Valid()){if(!busyRequest)DropOffer();return;}
     ScheduleStock();
@@ -494,13 +514,24 @@ static void PaintWarehouse(void* self){
     WriteUi<unsigned>(self,0x3cc,0xffffffffu);
     WriteUi<void*>(self,0x4f4,nullptr);
     WriteUi<unsigned>(self,0x3c4,stockScroll);
+    // Map only rows actually accepted by the original renderer. Selection
+    // indices are temporary during paint and never resolve real cargo.
+    for(auto& x:stockVisible)x=0;
+    if(salePainting&&IsSale(dealer)){
+        for(unsigned i=stockScroll;i<total&&i<stockScroll+5;++i)
+            if(stockView.loaded[i].arch==saleArch)WriteUi<unsigned>(self,0x3a4,i);
+    }
     unsigned index=stockScroll;
     auto row=reinterpret_cast<NativeRow>(0x47c740);
     for(unsigned i=stockScroll;i<total&&i<stockScroll+5;++i){
         const Row& r=stockView.loaded[i];
         int count=(int)(std::min<long long>)(r.qty,2147483647LL);
+        unsigned before=index;
         row(self,&index,r.arch,4,count,r.price,0,0,0,0,1,0,0,0);
+        if(index==before+1&&before-stockScroll<5)stockVisible[before-stockScroll]=r.arch;
     }
+    WriteUi<unsigned>(self,0x3a4,0xffffffffu);
+    WriteUi<void*>(self,0x4f4,nullptr);
     reinterpret_cast<NativeFinish>(0x47f3e0)(self,index);
     WriteUi<unsigned>(self,0x3c8,total);
     void* scroll=Read<void*>(self,0x3d0);
@@ -555,16 +586,23 @@ static bool LeftEvent(void* self,int op,unsigned sender,unsigned value,int* resu
     }
     if(!WarehousePane(self))return false;
     if(op==0x3e&&sender==(unsigned)Read<void*>(self,0x3d0)){
-        if(!painting)stockScroll=value;
+        if(!painting&&!salePainting)stockScroll=value;
         *result=1;return true;
     }
-    // Selection and all left-side actions are explicitly disabled in this
-    // preview. The stock event handler would otherwise resolve actual cargo.
+    // Existing native row buttons only; bind their IDs to warehouse records.
+    // Do not call the original cargo selection, equip or drag handlers.
     if(op==0x1a||op==0x26){
         if(sender&&sender==(unsigned)Read<void*>(self,0x4d8))return false;
+        if(!painting&&!salePainting&&!fault){
+            const unsigned slots[]={0x438,0x3fc,0x460,0x474,0x488};
+            for(unsigned i=0;i<5;++i)for(unsigned off:slots)
+                if(sender&&sender==(unsigned)Read<void*>(self,off+i*4)&&stockVisible[i]){
+                    SelectSale(Read<void*>(self,0x360),stockVisible[i]);*result=1;return true;
+                }
+        }
         *result=1;return true;
     }
-    if(op==0x2c||op==0x2d){*result=1;return true;}
+    if(op==0x15||op==0x16||op==0x2c||op==0x2d||op==0x4f){*result=1;return true;}
     return false;
 }
 int __fastcall WarehouseLeftEvent(void* self,void*,int op,unsigned sender,unsigned value){
@@ -602,17 +640,45 @@ static void RestoreTransferAppearance(void* self){
     WriteUi<unsigned>(self,0x3c4,0);
     WriteUi<unsigned>(self,0x3c8,0xffffffffu);
 }
+// Listen only to the game's own UI thread, and only while its commodity
+// dealer is active. No global keyboard hook. Polling is a fallback for
+// input paths that do not post WM_KEYDOWN.
+static LRESULT CALLBACK WarehouseKeys(int code,WPARAM wp,LPARAM lp){
+    if(code>=0&&wp==PM_REMOVE&&lp){
+        auto* msg=reinterpret_cast<MSG*>(lp);
+        if(msg->wParam==VK_F8&&previousDealer&&GetTickCount64()-lastDealerTick<500){
+            if(msg->message==WM_KEYDOWN||msg->message==WM_SYSKEYDOWN){
+                if(!(msg->lParam&(1L<<30)))InterlockedExchange(&keyToggle,1);
+                msg->message=WM_NULL;
+            }else if(msg->message==WM_KEYUP||msg->message==WM_SYSKEYUP)msg->message=WM_NULL;
+        }
+    }
+    return CallNextHookEx(keyHook,code,wp,lp);
+}
+static void StopWarehouseKeys(){
+    if(keyHook){UnhookWindowsHookEx(keyHook);keyHook=nullptr;}
+}
 static void UpdateTransferMode(void* self){
-    // Only the foreground Freelancer window may toggle. F8 is a temporary
-    // entry point for this build; the layout has no additional buttons.
+    if(!keyHook){
+        keyHook=SetWindowsHookExW(WH_GETMESSAGE,WarehouseKeys,nullptr,GetCurrentThreadId());
+        Log(keyHook?"Warehouse F8 message hook installed.":"Warehouse F8 message hook unavailable; polling fallback.");
+    }
     DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
-    bool down=pid==GetCurrentProcessId()&&(GetAsyncKeyState(VK_F8)&0x8000)!=0;
-    bool edge=down&&!transferKeyDown;transferKeyDown=down;
+    SHORT state=GetAsyncKeyState(VK_F8);
+    bool down=(state&0x8000)!=0;
+    bool queued=InterlockedExchange(&keyToggle,0)!=0;
+    bool edge=queued||(pid==GetCurrentProcessId()&&((down&&!transferKeyDown)||(state&1)));
+    transferKeyDown=down;
+    ULONGLONG now=GetTickCount64();
+    if(edge&&now-lastToggle<300)edge=false;
     if(transferRoot!=self){
         transferMode=false;transferRoot=self;transferArch=0;transferScroll=0;
         transferAmount=1;transferMaximum=0;
     }
-    if(!edge||(busyRequest&&actionRequest))return;
+    if(!edge)return;
+    lastToggle=now;Log("Warehouse F8 received.");
+    if(busyRequest&&actionRequest){Log("Mode switch blocked: transaction pending.");return;}
+    CancelSale();
     if(busyRequest){CloseRequest();if(pageRequest)RetryView();pageRequest=false;}
     DropOffer();transferMode=!transferMode;transferArch=0;transferScroll=0;
     transferAmount=1;transferMaximum=0;
@@ -731,7 +797,7 @@ static void PaintTransfer(void* self){
     UiVisible(self,0x9a8,chosen);UiVisible(self,0x9ac,chosen);
     UiVisible(self,0x9b0,chosen);
     if(chosen){
-        ControlOp(Read<void*>(self,0x9b0),0x03,0x32d,0);
+        ControlOp(Read<void*>(self,0x9b0),0x03,0x32e,0);
         UiVisible(self,0x364,true);UiVisible(self,0x368,true);
         UiVisible(self,0x36c,true);UiVisible(self,0x370,true);
         // Original renderer sets selected model, name, and description.
@@ -820,9 +886,129 @@ static bool TransferEvent(void* self,int op,unsigned sender,unsigned value,int* 
 }
 int __fastcall WarehouseDealerEvent(void* self,void*,int op,unsigned sender,unsigned value){
     int result=0;
-    __try{if(TransferEvent(self,op,sender,value,&result))return result;}
+    __try{if(TransferEvent(self,op,sender,value,&result)||SaleEvent(self,op,sender,value,&result))return result;}
     __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Transfer event fault; original transaction suppressed.");return 1;}
     return reinterpret_cast<Perform>(0x4822a0)(self,op,sender,value);
+}
+// Sell mode uses the stock left pane for the selected row and the very
+// same center controls as the stock BUY and Transfer modes. The selected
+// arch is never copied into an actual cargo record.
+static void CancelSale(){
+    if(saleArch&&busyRequest&&!actionRequest&&!pageRequest)CloseRequest();
+    if(saleArch)DropOffer();
+    saleArch=0;saleRoot=nullptr;saleAmount=1;saleMaximum=0;
+}
+static void SelectSale(void* self,unsigned arch){
+    if(!Root(self)||IsTransfer(self)||!arch||fault||uncertain||(busyRequest&&actionRequest))return;
+    if(!TransferRow(arch))return;
+    if(saleRoot==self&&saleArch==arch)return;
+    if(busyRequest&&!pageRequest)CloseRequest();
+    DropOffer();
+    saleRoot=self;saleArch=arch;saleAmount=1;saleMaximum=0;
+    ClearNativeSelection(self);
+    nextSend=GetTickCount64()+150;
+    char s[96]={};sprintf_s(s,"Native warehouse sale selected arch=%u",arch);Log(s);
+}
+static StockKey SaleKey(void* self){
+    StockKey k;if(!IsSale(self))return k;
+    const Row* r=TransferRow(saleArch);
+    if(!r||r->price<=0)return k;
+    k.dealer=self;k.good=k.arch=r->arch;k.baseId=stockView.base;k.price=r->price;
+    k.cash=*reinterpret_cast<const int*>(0x673364);k.sell=true;
+    return k;
+}
+static int SaleLimit(const StockKey& k){
+    if(!k.Valid()||!k.sell||busyRequest||uncertain||fault||stockView.refresh)return 0;
+    return QuotedLimit(offer,k,GetTickCount64());
+}
+static void PaintSale(void* self){
+    if(!IsSale(self))return;
+    void* inv=Read<void*>(self,0x974);
+    if(!inv||!WarehousePane(inv))return;
+    salePainting=true;painting=true;
+    PaintWarehouse(inv);painting=false;
+    StockKey k=SaleKey(self);wanted=k;
+    const Row* r=TransferRow(saleArch);
+    bool chosen=r!=nullptr;
+    // Native selected-row renderer filled the center model, price and name
+    // through the shared +364..+37C pointers. Keep the original infocard.
+    if(chosen)reinterpret_cast<void(__thiscall*)(void*,unsigned,unsigned)>(0x47ba90)(self,r->arch,0);
+    UiVisible(self,0x9a8,false);UiVisible(self,0x9ac,false);
+    ControlOp(Read<void*>(self,0x9a0),0x1e,0xbc9,0);
+    ControlOp(Read<void*>(self,0x9b0),0x03,0x32f,0);
+    const int max=SaleLimit(k);
+    saleMaximum=max;
+    if(max>0)saleAmount=(std::max)(1u,(std::min)(saleAmount,(unsigned)max));
+    else saleAmount=1;
+    bool allowed=max>0;
+    const unsigned selectedControls[]={0x364,0x368,0x36c,0x370,0x378,0x37c,0x9d0};
+    for(unsigned off:selectedControls)UiVisible(self,off,chosen);
+    const unsigned actionControls[]={0x9a0,0x9a4,0x9b0,0x9b8,0x9bc,0x9c0,0x9c4,0x380,0x9c8,0x9cc,0x9d8};
+    for(unsigned off:actionControls)UiVisible(self,off,allowed);
+    UiVisible(self,0x9b4,max==1);
+    if(r){
+        wchar_t s[64]={};
+        swprintf_s(s,L"%lld",r->qty);UiText(self,0x9d0,s);
+        swprintf_s(s,L"$%d",r->price);UiText(self,0x378,s);UiText(self,0x380,s);
+    }
+    if(allowed){
+        ControlOp(Read<void*>(self,0x9d8),0x1e,0x482,0);
+        void* slider=Read<void*>(self,0x9b8);
+        ControlOp(slider,0x37,1,max);ControlOp(slider,0x38,saleAmount,0);
+        WriteUi<unsigned>(self,0x988,saleAmount);
+        wchar_t s[64]={};
+        swprintf_s(s,L"%u",saleAmount);UiText(self,0x9cc,s);
+        swprintf_s(s,L"$%lld",(long long)k.price*saleAmount);UiText(self,0x9c8,s);
+        ControlOp(Read<void*>(self,0x9cc),0x43,max>1?1:0,max>1?8:0);
+        UiVisible(self,0x9d4,false);
+    }else{
+        UiText(self,0x9d4,uncertain?L"Check warehouse before retrying.":busyRequest||stockView.refresh?L"Loading warehouse...":L"Waiting for sale authorization.");
+        UiVisible(self,0x9d4,true);
+    }
+    ClearNativeSelection(self);ClearNativeSelection(inv);
+    salePainting=false;
+}
+static void CommitSale(void* self){
+    StockKey k=SaleKey(self);
+    int max=SaleLimit(k);
+    if(!max||!saleAmount||saleAmount>(unsigned)max){Log("Native SELL blocked: stale quote or invalid amount.");return;}
+    std::wstring args=L"act "+offer.token+L" "+std::to_wstring(k.arch)+L" "+std::to_wstring(saleAmount);
+    DropOffer();saleMaximum=0;nextSend=GetTickCount64()+300;
+    if(!Begin(args,true)){uncertain=true;Log("Sale send failed; verify warehouse and credits before retrying.");}
+    else LogKey("Native SELL warehouse -> dealer",k,(int)saleAmount);
+}
+static bool SaleEvent(void* self,int op,unsigned sender,unsigned value,int* result){
+    if(!IsSale(self))return false;
+    *result=1;
+    if(salePainting||fault)return true;
+    if(op==0x3e){
+        if(sender==(unsigned)Read<void*>(self,0x9b8)&&saleMaximum>0)
+            saleAmount=(std::max)(1u,(std::min)(value,(unsigned)saleMaximum));
+        else if(sender==(unsigned)Read<void*>(self,0x3d0))return false;
+        return true;
+    }
+    if(op==0x45){
+        if(!sender||saleMaximum<=0)return true;
+        const wchar_t* p=reinterpret_cast<const wchar_t*>(sender);unsigned n=0,i=0;
+        for(;i<8&&p[i]>=L'0'&&p[i]<=L'9';++i)n=n*10+(p[i]-L'0');
+        if(i&&p[i]==0)saleAmount=(std::max)(1u,(std::min)(n,(unsigned)saleMaximum));
+        return true;
+    }
+    if(op==0x1a||op==0x26){
+        if(sender&&sender==(unsigned)Read<void*>(self,0x4d8)){CancelSale();return false;}
+        if(sender&&sender==(unsigned)Read<void*>(self,0x9b0)){CommitSale(self);return true;}
+        const unsigned offsets[]={0x438,0x3fc,0x460};
+        for(unsigned i=0;i<5;++i)for(unsigned off:offsets)
+            if(sender&&sender==(unsigned)Read<void*>(self,off+i*4)){
+                // Clicking a genuine dealer row returns to the original BUY
+                // path, but never while a sale is awaiting its result.
+                if(busyRequest&&actionRequest)return true;
+                CancelSale();return false;
+            }
+        return true;
+    }
+    if(op==0x15||op==0x16||op==0x2c||op==0x2d)return true;
+    return false;
 }
 static int PairTest(){
     const std::wstring id=L"0123456789abcdef0123456789abcdef",p=L"WH2|"+id+L"|";
@@ -847,6 +1033,14 @@ static int PairTest(){
     if(!feed(L"ROW|0|1007|178|0|V2F0ZXI=")||!feed(L"END|1"))return 0;
     if(QuotedLimit(offer,k,offer.when)!=178)return 0;
     other=k;other.withdraw=false;other.price=15;
+    if(QuotedLimit(offer,other,offer.when)!=0)return 0;
+    CloseRequest();DropOffer();
+    k.withdraw=false;k.sell=true;k.cash=728422501;k.price=2000;requested=k;request=id;busyRequest=true;actionRequest=false;
+    if(!feed(L"BEGIN|sell|0|1|12|"+id+L"|1|0|0|100000|728422501"))return 0;
+    if(!feed(L"ROW|0|1007|25542|2000|Q3Jldw==")||!feed(L"END|1"))return 0;
+    if(QuotedLimit(offer,k,offer.when)!=25542)return 0;
+    other=k;other.sell=false;if(QuotedLimit(offer,other,offer.when)!=0)return 0;
+    other=k;other.cash=2147483000;offer.key=other;
     if(QuotedLimit(offer,other,offer.when)!=0)return 0;
     CloseRequest();DropOffer();
     WarehousePages v;v.base=12;
