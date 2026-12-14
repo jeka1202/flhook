@@ -6,6 +6,8 @@ class Matrix {public:float data[3][3];};
 static float fraction=0.5f;
 static unsigned fixtureBase=12,fixtureSystem=77;
 static bool fixtureCommodity=false;
+static unsigned fixtureOre=0;
+extern "C" __declspec(dllexport) unsigned __cdecl BridgeFixtureOreCount(){return fixtureOre;}
 extern "C" __declspec(dllexport) void __cdecl BridgeFixtureLocation(unsigned base,unsigned system){fixtureBase=base;fixtureSystem=system;}
 extern "C" __declspec(dllexport) void __cdecl BridgeFixtureCommodity(bool enabled){fixtureCommodity=enabled;}
 static Vector location={1,2,3};
@@ -61,7 +63,7 @@ namespace SpaceObj {
 #define SFLOAT(name,v) __declspec(dllexport) int name(const unsigned& id,float& out){out=v;return id==900?0:3;}
     SUINT(GetCargoSpaceOccupied,15) SUINT(GetDockingTarget,901) SUINT(GetVoiceID,222)
     // Match the real binary: GetArchetypeID consumes a Good ID (not a live object ID).
-    __declspec(dllexport) int GetArchetypeID(const unsigned& good,unsigned& out){out=good==555?999:good==556?1001:0;return out?0:-2;}
+    __declspec(dllexport) int GetArchetypeID(const unsigned& good,unsigned& out){out=good==555?999:good==556?1001:good==557?1002:0;return out?0:-2;}
     __declspec(dllexport) int GetGoodID(const unsigned& object,unsigned& out){out=object==900?555:object==901?556:0;return out?0:-2;}
     SFLOAT(GetMass,250.5f) SFLOAT(GetRelativeHealth,fraction)
 #undef SUINT
@@ -89,11 +91,20 @@ namespace System {
     __declspec(dllexport) int Find(const unsigned& id,const char*,unsigned& out){out=901;return id==77?0:3;}
 }
 #define LOOKUP(name,v) __declspec(dllexport) int name(unsigned& out,const char* nick){if(!nick||!*nick)return 3;out=v;return 0;}
-    LOOKUP(GetShipID,999) LOOKUP(GetEquipmentID,888) LOOKUP(GetLoadoutID,666)
+    LOOKUP(GetShipID,999) LOOKUP(GetLoadoutID,666)
+    __declspec(dllexport) int GetEquipmentID(unsigned& out,const char* nick){
+        if(!strcmp(nick,"fixture_gun"))out=999;
+        else if(!strcmp(nick,"fixture_ammo"))out=1002;
+        else if(!strcmp(nick,"ge_s_repair_01"))out=1003;
+        else if(!strcmp(nick,"ge_s_battery_01"))out=1004;
+        else if(!strcmp(nick,"fixture_ore"))out=1005;
+        else out=888;
+        return 0;
+    }
     __declspec(dllexport) int GetSystemID(unsigned& out,const char* nick){out=!strcmp(nick,"li06")?78:!strcmp(nick,"iw09")?79:77;return 0;}
     __declspec(dllexport) int GetBaseID(unsigned& out,const char* nick){out=!strcmp(nick,"li06_05_base")?13:12;return 0;}
-    __declspec(dllexport) int GetGoodID(unsigned& out,const char* nick){out=!strcmp(nick,"fixture_allowed")?556:555;return 0;}
-    __declspec(dllexport) int IsCommodity(const unsigned&,bool& out){out=fixtureCommodity;return 0;}
+    __declspec(dllexport) int GetGoodID(unsigned& out,const char* nick){out=!strcmp(nick,"fixture_allowed")?556:!strcmp(nick,"fixture_ammo")?557:555;return 0;}
+    __declspec(dllexport) int IsCommodity(const unsigned& id,bool& out){out=fixtureCommodity||id==1005;return 0;}
     namespace Market {__declspec(dllexport) int GetPrice(unsigned base,unsigned good,float& out){out=25.0f;return base&&good?0:-2;}}
 
 #undef LOOKUP
@@ -105,4 +116,21 @@ namespace System {
     __declspec(dllexport) int GetMaxHitPoints(const unsigned&,int& out){out=1000;return 0;}
     __declspec(dllexport) int GetShipArchSTRID(const unsigned&,unsigned& out){out=321;return 0;}
     __declspec(dllexport) int GetNavMapScale(unsigned,float& out){out=0.5f;return 0;}
+}
+
+namespace pub {
+namespace SpaceObj {
+    __declspec(dllexport) int GetSolarRep(unsigned id,int& out){out=10;return id==901?0:3;}
+}
+namespace Reputation {
+    __declspec(dllexport) int GetAffiliation(const int&,unsigned& out){out=321;return 0;}
+    __declspec(dllexport) int GetGroupFeelingsTowards(const int&,const unsigned&,float& out){out=.5f;return 0;}
+    __declspec(dllexport) int GetReputationGroup(unsigned& out,const char*){out=321;return 0;}
+}
+namespace Player {
+    __declspec(dllexport) int AddCargo(const unsigned& client,const unsigned& good,unsigned count,float,bool){
+        if(client!=42||good!=1005||fixtureBase!=0||!count||count>50)return 3;
+        fixtureOre+=count;return 0;
+    }
+}
 }
