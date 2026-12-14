@@ -61,7 +61,25 @@ item = fixture_watched
 @'
 [BaseGood]
 base = li01_01_base
+MarketGood = fixture_ore, 0, -1, 150, 500, 0, 1
+MarketGood = wh_internal, 0, -1, 150, 500, 0, 1
+MarketGood = wh_external, 0, -1, 150, 500, 0, 1
+MarketGood = wh_weapon, 0, -1, 150, 500, 0, 1
+MarketGood = wh_ammo, 0, -1, 150, 500, 0, 1
 '@ | Set-Content -Encoding ASCII (Join-Path $data 'market_commodities.ini')
+@'
+[Commodity]
+nickname = fixture_ore
+[Engine]
+nickname = wh_internal
+[ShieldGenerator]
+nickname = wh_external
+[Gun]
+nickname = wh_weapon
+[Munition]
+nickname = wh_ammo
+ammo_limit = 50
+'@ | Set-Content -Encoding ASCII (Join-Path $data 'select_equip.ini')
 @'
 [Good]
 nickname = fixture_watched
