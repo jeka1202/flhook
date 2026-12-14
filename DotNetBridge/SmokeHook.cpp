@@ -45,7 +45,7 @@ static int AddCash(WS name,int n){if(name!=L"id 42")return 3;cash+=n;return 0;}
 static std::wstring warehouseFrames;
 static int Send(unsigned id,WS text){
     if(id!=42)return 3;
-    if(text.find(L"<TEXT>WH1|")==0){warehouseFrames+=text;warehouseFrames+=L"\n";}
+    if((text.find(L"<TEXT>WH1|")==0||text.find(L"<TEXT>WH2|")==0)){warehouseFrames+=text;warehouseFrames+=L"\n";}
     return 0;
 }
 extern "C" __declspec(dllexport) const wchar_t* __cdecl BridgeWarehouseFrames(){return warehouseFrames.c_str();}
@@ -53,7 +53,7 @@ extern "C" __declspec(dllexport) void __cdecl BridgeWarehouseClearFrames(){wareh
 static int One(WS){return 0;}
 static int WarehouseSave(WS){
     if(!warehouseMode)return 0;
-    char text[512];sprintf_s(text,"[Player]\r\nname = CI Pilot\r\nmoney = 12345\r\nship_archetype = 999\r\ntstamp = 0,0\r\n");
+    char text[512];sprintf_s(text,"[Player]\r\nname = CI Pilot\r\nmoney = %d\r\nship_archetype = 999\r\ntstamp = 0,0\r\n",cash);
     if(warehouseCount>0){char cargo[100];sprintf_s(cargo,"cargo = 1005, %d, , , 0\r\n",warehouseCount);strcat_s(text,cargo);}
     FILE* file=nullptr;if(fopen_s(&file,"accounts\\fixture\\warehousepilot.fl","wb")||!file)return 3;
     if(warehouseMode==2){
