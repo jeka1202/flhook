@@ -494,9 +494,15 @@ static void __stdcall Raw66(const void* p0,unsigned p1) {
     if(DenyPurchase(p0,p1)){returncode=SKIPPLUGINS_NOFUNCTIONCALL;return;}
     if(RawInterested(66)) {
         RawPayload p={66,2,2,1,{0,(uint64_t)p1}};
-        if(DispatchRaw(p) && true)returncode=SKIPPLUGINS_NOFUNCTIONCALL;
+        if(DispatchRaw(p)){returncode=SKIPPLUGINS_NOFUNCTIONCALL;return;}
     }
-    
+    // This is an actual GFGoodBuy callback, NOT a synthetic PurchaseAllowed
+    // policy query by a managed plugin. Observation does not authorize a trade.
+    if(state==2&&engineVerified&&p0&&p1>=1&&p1<=249&&GetCurrentThreadId()==gameThread&&!inEvent&&!inCommand){
+        PurchaseInfo info={};SIZE_T got=0;
+        if(ReadProcessMemory(GetCurrentProcess(),p0,&info,sizeof(info),&got)&&got==sizeof(info)&&info.base&&info.good&&info.count>0)
+            Emit(EvBuyBegin,p1,info.good,(unsigned)info.count,std::to_wstring(info.base).c_str());
+    }
 }
 static void __stdcall Raw68(const void* p0,unsigned p1) {
     returncode=DEFAULT_RETURNCODE;
