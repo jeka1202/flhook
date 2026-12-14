@@ -32,7 +32,7 @@ public sealed class Warehouse : Plugin {
             }
             if(!enabled){Log("Warehouse.NET 0.1 disabled; see warehouse.cfg");return;}
             store=new WarehouseStore();
-            Log("Warehouse.NET 0.2: SQLite ledger ready; automatic verified commodity purchase storage="+autoStorePurchases);
+            Log("Warehouse.NET 0.2.1: SQLite ledger ready; automatic verified commodity purchase storage="+autoStorePurchases);
         }catch(Exception e){store=null;Log("Warehouse startup failed: "+e);}
     }
     private static string Number(long value){return value.ToString(CultureInfo.InvariantCulture);}
@@ -341,28 +341,30 @@ public sealed class Warehouse : Plugin {
     }
     private void BeginPurchase(GameEvent e){
         AbandonPurchase(e.ClientId,"overlapping purchase");
-        if(!Industry.Available||e.SignedB<=0||e.SignedB>maximum)return;
+        Log("Auto-store request client="+e.ClientId+" good="+e.A+" count="+e.SignedB+" base="+e.Text);
+        if(!Industry.Available){Log("Auto-store refused: common.dll not approved");return;}
+        if(e.SignedB<=0||e.SignedB>maximum){Log("Auto-store refused: quantity outside configured limit");return;}
         var p=e.Player;
         uint requestedBase;
-        if(!UInt32.TryParse(e.Text,NumberStyles.None,CultureInfo.InvariantCulture,out requestedBase))return;
+        if(!UInt32.TryParse(e.Text,NumberStyles.None,CultureInfo.InvariantCulture,out requestedBase)){Log("Auto-store refused: missing purchase base");return;}
         try{
-            if(!Market.IsCommodity(e.A)||Archetypes.FromGood(e.A)!=e.A)return;
+            if(!Market.IsCommodity(e.A)||Archetypes.FromGood(e.A)!=e.A){Log("Auto-store refused: noncommodity or good/archetype mismatch");return;}
             string name;uint system;
             uint b=Docked(p,out name,out system);
-            if(b!=requestedBase)return;
+            if(b!=requestedBase){Log("Auto-store refused: base mismatch "+b+"/"+requestedBase);return;}
             string owner=WarehouseStore.OwnerKey(p);
-            if(store.Pending(owner).Length!=0)return;
+            if(store.Pending(owner).Length!=0){Log("Auto-store refused: pending warehouse operation");return;}
             int cash=p.Cash,before=Count(p.Cargo,e.A);
             float price=Market.Price(b,e.A);
-            if(Single.IsNaN(price)||Single.IsInfinity(price)||price<=0||cash<=0)return;
+            if(Single.IsNaN(price)||Single.IsInfinity(price)||price<=0||cash<=0){Log("Auto-store refused: invalid price or cash");return;}
             double total=(double)price*e.SignedB;
-            if(total>Int32.MaxValue||before>Int32.MaxValue-e.SignedB)return;
+            if(total>Int32.MaxValue||before>Int32.MaxValue-e.SignedB){Log("Auto-store refused: integer range");return;}
             var t=new Purchase{Owner=owner,Character=p.Name,Base=b,System=system,Good=e.A,Arch=e.A,
                 Count=e.SignedB,Before=before,Cash=cash,Expires=uiClock.ElapsedMilliseconds+3000};
             // Explicit discrete rounding alternatives. No arbitrary tolerance.
             foreach(double cost in new[]{Math.Floor(total),Math.Ceiling(total),Math.Floor(price)*e.SignedB,Math.Round(price,MidpointRounding.AwayFromZero)*e.SignedB})
                 if(cost>=1&&cost<=cash)t.Prices.Add((int)cost);
-            if(t.Prices.Count==0)return;
+            if(t.Prices.Count==0){Log("Auto-store refused: no valid debit");return;}
             purchases[p.Id]=t;
             Log("Auto-store begin client="+p.Id+" base="+b+" good="+e.A+" count="+t.Count+" cargo="+before+" cash="+cash+" price="+price.ToString("R",CultureInfo.InvariantCulture));
         }catch(Exception ex){Log("Auto-store begin unavailable: "+ex.Message);}
@@ -396,7 +398,7 @@ public sealed class Warehouse : Plugin {
         long now=uiClock.ElapsedMilliseconds;
         foreach(var pair in new List<KeyValuePair<uint,Purchase>>(purchases)){
             var t=pair.Value;uint client=pair.Key;
-            if(now>t.Expires){AbandonPurchase(client,"purchase callbacks not fully confirmed");continue;}
+            if(now>t.Expires){AbandonPurchase(client,"purchase callbacks not fully confirmed: GFGoodBuy_AFTER="+t.BuyAfter+" added="+t.Added+"/"+t.Count+" cash="+t.CashAfter);continue;}
             if(!t.BuyAfter||!t.CashAfter||t.Added!=t.Count)continue;
             // Remove before mutation, so reentrant/duplicate events cannot repeat.
             purchases.Remove(client);
