@@ -1,4 +1,4 @@
-// Stock UI restoration: native control trace, no custom UI or transaction hooks.
+// Stock commodity trader: patch only the native limit and buy call sites.
 // All addresses and signatures independently checked against the supplied PE32.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -23,7 +23,7 @@ using ButtonFactory=void*(__thiscall*)(void*,const char*,const char*,const char*
 using TextFactory=void*(__thiscall*)(void*,const char*,const char*,const Vec&,const char*,float,float,float,unsigned,int,unsigned,bool);
 constexpr char buttonName[]="FLC_WarehouseProbe",labelName[]="FLC_WarehouseLabel";
 static LONG status=-1;
-static bool fault=false,updatePatched=false,buttonPatched=false,receivePatched=false,inventoryPatched=false;
+static bool fault=false,updatePatched=false,receivePatched=false,maxPatched=false,buyPatched=false;
 static wchar_t logPath[MAX_PATH]={};
 void Log(const char* message){
     if(!logPath[0])return;
@@ -60,15 +60,32 @@ bool ReplaceSlot(uintptr_t address,uintptr_t expected,uintptr_t replacement){
     DWORD unused=0;VirtualProtect(reinterpret_cast<void*>(address),sizeof(void*),old,&unused);
     return previous==reinterpret_cast<void*>(expected);
 }
+// Replace a single verified CALL rel32, not the surrounding game logic.
+// These patches are installed at DACOM module startup, not during trading.
+bool ReplaceCall(uintptr_t site,uintptr_t oldTarget,uintptr_t newTarget){
+    unsigned char expected[5]={0xe8},replacement[5]={0xe8};
+    uint32_t oldRel=(uint32_t)(oldTarget-(site+5)),newRel=(uint32_t)(newTarget-(site+5));
+    memcpy(expected+1,&oldRel,4);memcpy(replacement+1,&newRel,4);
+    if(!Match(site,expected,5))return false;
+    DWORD old=0;
+    if(!VirtualProtect(reinterpret_cast<void*>(site),5,PAGE_EXECUTE_READWRITE,&old))return false;
+    bool ok=Match(site,expected,5);
+    if(ok){
+        memcpy(reinterpret_cast<void*>(site),replacement,5);
+        FlushInstructionCache(GetCurrentProcess(),reinterpret_cast<void*>(site),5);
+    }
+    DWORD ignored=0;VirtualProtect(reinterpret_cast<void*>(site),5,old,&ignored);
+    return ok;
+}
 void Restore(){
+    if(maxPatched)ReplaceCall(0x480432,reinterpret_cast<uintptr_t>(&StockMaxHook),0x4837a0);
+    maxPatched=false;
+    if(buyPatched)ReplaceCall(0x482833,reinterpret_cast<uintptr_t>(&StockBuyHook),0x47eab0);
+    buyPatched=false;
+    if(updatePatched)ReplaceSlot(dealerTable+0x2c,reinterpret_cast<uintptr_t>(&DealerUpdate),dealerUpdate);
+    updatePatched=false;
     if(receivePatched)ReplaceSlot(0x5e6668,reinterpret_cast<uintptr_t>(&ReceiveChat),0x5a6250);
     receivePatched=false;
-    if(inventoryPatched)ReplaceSlot(inventoryTable+0x2c,reinterpret_cast<uintptr_t>(&InventoryUpdate),inventoryUpdate);
-    inventoryPatched=false;
-    if(updatePatched)ReplaceSlot(dealerTable+0x2c,reinterpret_cast<uintptr_t>(&DealerUpdate),dealerUpdate);
-
-    if(buttonPatched)ReplaceSlot(buttonTable+0xb4,reinterpret_cast<uintptr_t>(&ButtonExecute),buttonExecute);
-    updatePatched=buttonPatched=false;
 }
 bool Init(){
     HMODULE image=GetModuleHandleW(nullptr);
@@ -85,24 +102,34 @@ bool Init(){
     if(pe->Signature!=IMAGE_NT_SIGNATURE||pe->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386||
        pe->FileHeader.TimeDateStamp!=0x00534d69||pe->OptionalHeader.SizeOfImage!=0x286000){Log("Unsupported executable.");return false;}
     static const unsigned char updateSig[]={0x83,0xec,0x1c,0x53,0x56,0x8b,0xf1,0x8b,0x86,0x74,0x09,0,0,0x85,0xc0,0x57};
-    static const unsigned char clickSig[]={0x56,0x8b,0xf1,0x8b,0x86,0x4c,0x03,0,0,0x85,0xc0,0x57,0x74,0x0e,0x6a,0};
-    static const unsigned char buttonSig[]={0x8b,0x44,0x24,0x04,0x56,0x6a,0,0x51,0x68,0x10,0x75,0x5d,0,0x50,0xe8,0x7d,0xce,0xff,0xff,0x8b};
-    static const unsigned char textSig[]={0x8b,0x44,0x24,0x04,0x56,0x6a,0,0x51,0x68,0xfc,0x73,0x5d,0,0x50,0xe8,0xdd,0xcc,0xff,0xff,0x8b};
-    if(!Match(dealerUpdate,updateSig,sizeof(updateSig))||!Match(buttonExecute,clickSig,sizeof(clickSig))||
-       !Match(0x5a0c90,buttonSig,sizeof(buttonSig))||!Match(0x5a0e30,textSig,sizeof(textSig))||
+    static const unsigned char maxCall[]={0xe8,0x69,0x33,0x00,0x00};
+    static const unsigned char buyCall[]={0xe8,0x78,0xc2,0xff,0xff};
+    static const unsigned char maxSig[]={0x83,0xec,0x08,0x53,0x55,0x8b,0x6c,0x24,0x18,0x56,0x57,0x8b,0xd9};
+    static const unsigned char buySig[]={0x83,0xec,0x1c,0x53,0x55,0x56,0x57,0x8b,0x7c,0x24,0x30,0x85,0xff};
+    static const unsigned char selectedSig[]={0x64,0xa1,0,0,0,0,0x6a,0xff,0x68,0x48,0xc0,0x5b,0};
+    static const unsigned char priceSig[]={0x83,0xec,0x14,0xa1,0x3c,0x87,0x66,0x00,0x56};
+    static const unsigned char cashSig[]={0xa1,0x64,0x33,0x67,0x00,0xc3};
+    static const unsigned char receiveSig[]={0x8b,0x44,0x24,0x0c,0x8b,0x4c,0x24,0x10,0x8b,0x54,0x24,0x08,0x50,0x51,0x52};
+    if(!Match(dealerUpdate,updateSig,sizeof(updateSig))||
+       !Match(0x480432,maxCall,sizeof(maxCall))||!Match(0x482833,buyCall,sizeof(buyCall))||
+       !Match(0x4837a0,maxSig,sizeof(maxSig))||!Match(0x47eab0,buySig,sizeof(buySig))||
+       !Match(0x483580,selectedSig,sizeof(selectedSig))||!Match(0x47f040,priceSig,sizeof(priceSig))||
+       !Match(0x4c4ce0,cashSig,sizeof(cashSig))||
+       !Match(0x5a6250,receiveSig,sizeof(receiveSig))||
        *reinterpret_cast<uintptr_t*>(dealerTable+0x2c)!=dealerUpdate||
-       *reinterpret_cast<uintptr_t*>(buttonTable+0xb4)!=buttonExecute||
-       *reinterpret_cast<uintptr_t*>(textTable+0xa8)!=0x58b360){
-        Log("Unsupported or already modified UI signatures; no patch installed.");return false;
+       *reinterpret_cast<uintptr_t*>(0x5e6668)!=0x5a6250){
+        Log("Unsupported or modified stock call sites; no patches installed.");return false;
     }
-    const unsigned char invSig[]={0x83,0xec,0x08,0x57,0x8b,0xf9,0x8b,0x4f,0x0c,0x85,0xc9,0x74,0x1f,0x56,0x8b,0xff};
-    if(!Match(inventoryUpdate,invSig,sizeof(invSig))||*reinterpret_cast<uintptr_t*>(inventoryTable+0x2c)!=inventoryUpdate){Log("Unsupported inventory update slot.");return false;}
-    // Stock mode deliberately does not intercept network messages or inventory.
-    updatePatched=ReplaceSlot(dealerTable+0x2c,dealerUpdate,reinterpret_cast<uintptr_t>(&DealerUpdate));
-    if(!updatePatched){Restore();Log("Dealer trace slot installation rejected.");return false;}
-    buttonPatched=ReplaceSlot(buttonTable+0xb4,buttonExecute,reinterpret_cast<uintptr_t>(&ButtonExecute));
-    if(!buttonPatched){Restore();return false;}
-    Log("FLClient stock UI restoration ready. Native purchase limit unchanged.");return true;
+    receivePatched=ReplaceSlot(0x5e6668,0x5a6250,reinterpret_cast<uintptr_t>(&ReceiveChat));
+    if(receivePatched)updatePatched=ReplaceSlot(dealerTable+0x2c,dealerUpdate,reinterpret_cast<uintptr_t>(&DealerUpdate));
+    if(updatePatched)buyPatched=ReplaceCall(0x482833,0x47eab0,reinterpret_cast<uintptr_t>(&StockBuyHook));
+    // Never increase the slider unless the matching purchase redirect exists.
+    if(buyPatched)maxPatched=ReplaceCall(0x480432,0x4837a0,reinterpret_cast<uintptr_t>(&StockMaxHook));
+    if(!receivePatched||!updatePatched||!buyPatched||!maxPatched){
+        Restore();Log("Stock warehouse patch installation failed; original calls restored.");return false;
+    }
+    Log("FLClient stock warehouse active: native slider and BUY; no custom UI.");return true;
+
 }
 }
 extern "C" __declspec(dllexport) LONG __cdecl FLClientWarehouseStatus(){return status;}
