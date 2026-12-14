@@ -44,6 +44,7 @@ cl /nologo /LD /O2 /EHsc /MD SmokeEngine.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\se
 cl /nologo /LD /O2 /EHsc /MD SmokeCommon.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\common.dll" || exit /b 1
 cl /nologo /O2 /EHsc /MD Smoke.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\Smoke.exe" || exit /b 1
 xcopy /E /I /Y "%DIST%\FLHook.NET" "%SMOKE%\FLHook.NET" >nul || exit /b 1
+python -c "import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); (p/'FLHook.NET'/'COMMON_SHA256.txt').write_bytes(bytes([239,187,191])+b'  '+hashlib.sha256((p/'common.dll').read_bytes()).hexdigest().upper().encode('ascii')+bytes([13,10]))" "%SMOKE%" || exit /b 1
 mkdir "%CD%\DATA" "%SMOKE%\accounts\fixture" "%SMOKE%\flhook_plugins"
 (
 echo [Group]
@@ -175,6 +176,9 @@ findstr /L /C:"PROBE PASS Ship archetype: 999" "%SMOKE%\FLHook.NET\FLHook.NET.lo
 findstr /L /C:"PROBE PASS Ship mass: 250.5" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"Successfully refreshed 2 characters for CI Pilot" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"Loaded 1 factions" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
+findstr /L /C:"Industry common.dll hash accepted" "%SMOKE%\flhook_plugins\FLBridge.log" >nul || exit /b 1
+findstr /L /C:"Industry disabled: common.dll not approved" "%SMOKE%\flhook_plugins\FLBridge.log" >nul && exit /b 1
+echo PASS: real SHA256 approval check with UTF-8 BOM and uppercase hash
 python VerifyWarehouse.py "%SMOKE%\FLHook.NET\Data\Economy\economy.sqlite3" || exit /b 1
 echo CI smoke test passed (including Warehouse.NET).
 exit /b 0
