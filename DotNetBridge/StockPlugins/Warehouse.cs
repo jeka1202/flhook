@@ -82,6 +82,7 @@ public sealed class Warehouse : Plugin {
                     int cat=TypeCategory(s[0].Section),custom;
                     if(categoryOverrides.TryGetValue(n,out custom))cat=custom;
                     if(cat<0)continue;
+                    try{
                     uint id=Universe.ResolveEquipment(n);if(id==0)continue;
                     if((cat==0)!=Market.IsCommodity(id))continue;
                     // Only goods that native HkAddCargo can recreate by archetype ID.
@@ -89,6 +90,7 @@ public sealed class Warehouse : Plugin {
                     nicknames[id]=n;categories[id]=cat;
                     uint ids;if(UInt32.TryParse(StockPorts.Value(s,"ids_name"),out ids))names[id]=ids;
                     int limit;if(cat==4&&Int32.TryParse(StockPorts.Value(s,"ammo_limit"),out limit)&&limit>=0)ammoLimits[id]=limit;
+                    }catch(GameApiException){} // not every archetype is a tradable good
                 }
             }catch(Exception e){Log("Warehouse catalog skipped "+Path.GetFileName(path)+": "+e.Message);}
         }
