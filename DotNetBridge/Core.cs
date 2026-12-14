@@ -19,7 +19,7 @@ namespace FLHook.NET {
             catch(Exception e){Log(e.ToString());return 1;}
         }
         internal static void Setup(string directory) {
-            Root=Path.GetFullPath(directory);Log("Bootstrap v0.4.1 entered: "+Root);
+            Root=Path.GetFullPath(directory);Log("Bootstrap v0.4.2 entered: "+Root);
             if(IntPtr.Size!=4)throw new InvalidOperationException("x86 required");
             AppDomain.CurrentDomain.AssemblyResolve+=ResolveSdk;
             Assembly.LoadFrom(Path.Combine(Root,"FLHook.NET.SDK.dll"));
@@ -156,6 +156,7 @@ namespace FLHook.NET {
         internal static bool Prepare() {
             Server.PostSink=Post;
             Server.PurchasePolicy=DenyPurchase;
+            Server.AdminSink=Admin;
             List<string> files=Compiler.Build();
             int failures=Compiler.Failures;
             foreach(string file in files) {
