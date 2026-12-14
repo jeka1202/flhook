@@ -35,7 +35,7 @@ namespace FLHook.NET {
     public enum EventType {
         Tick=1,Connect,Disconnect,Login,CharacterSelect,PlayerLaunch,BaseEnter,BaseExit,
         JumpIn,SystemSwitchOut,LaunchComplete,Death,BaseDestroyed,CashChange,CashSet,
-        Buy,Sell,Jettison,TradeAccept,CharacterCreated,CharacterDestroyed,ItemAdded,ItemRemoved,Shutdown
+        Buy,Sell,Jettison,TradeAccept,CharacterCreated,CharacterDestroyed,ItemAdded,ItemRemoved,Shutdown,BuyBegin
     }
     public sealed class GameEvent {
         public EventType Type {get;private set;}
