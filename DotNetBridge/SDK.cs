@@ -58,7 +58,7 @@ namespace FLHook.NET {
         Player=1,Players,Cash,AddCash,Send,Broadcast,SystemMessage,Cargo,AddCargo,RemoveCargo,
         Rep,SetRep,Save,Kick,KickReason,Ban,Kill,Beam,Group,EngineState,Reserved,SetReserved,
         BaseNickname,SystemNickname,ClientByShip,ClientByName,NPCSpawn,Stats,BaseHealth,
-        Position,Health,Shield,Target,Motion,RelativeHealth,PlayerIds,RemainingHold,XmlMessage,ResetRep,CharacterMenu
+        Position,Health,Shield,Target,Motion,RelativeHealth,PlayerIds,RemainingHold,XmlMessage,ResetRep,CharacterMenu,Connection,PlayerIP
     }
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
     internal struct Record {
@@ -177,6 +177,8 @@ namespace FLHook.NET {
             Record[] r=Native.Call(Op.Group,Id,capacity:250);GroupMember[] g=new GroupMember[r.Length];
             for(int i=0;i<g.Length;i++)g[i]=new GroupMember(r[i]);return g;
         }}
+        public ConnectionInfo Connection {get{return new ConnectionInfo(Native.One(Op.Connection,Id));}}
+        public string IPAddress {get{return Native.One(Op.PlayerIP,Id).Name;}}
         public int EngineState {get{return Native.One(Op.EngineState,Id).Number;}}
         public bool ReservedSlot {get{return Native.One(Op.Reserved,Id).Number!=0;}set{Native.One(Op.SetReserved,Id,value:value?1:0);}}
         public bool InCharacterMenu {get{return Native.One(Op.CharacterMenu,Id).Number!=0;}}
@@ -200,6 +202,8 @@ namespace FLHook.NET {
     public static class Server {
         internal static Action<Action> PostSink;
         internal static Func<uint,uint,uint,int,bool> PurchasePolicy;
+        internal static Func<string,string,string,string> AdminSink;
+        public static bool TempBan(Player player,int minutes){if(minutes<1||minutes>525600)throw new ArgumentOutOfRangeException("minutes");return AdminSink!=null&&AdminSink("tempban",player.Name,minutes.ToString(System.Globalization.CultureInfo.InvariantCulture))=="OK";}
         public static bool PurchaseAllowed(Player p,uint baseId,uint goodId,int count){return PurchasePolicy!=null&&!PurchasePolicy(p.Id,baseId,goodId,count);}
         public static Player GetPlayer(uint id){if(id<1||id>249)throw new ArgumentOutOfRangeException("id");return new Player(id);}
         public static Player FindPlayer(string name) {
