@@ -8,7 +8,9 @@ static unsigned stockKicks=0,fixtureBeams=0;
 static bool connArmed=false;
 static int fakeAccount=1;
 static std::string acctRoot="accounts\\\\";
-static int cash=123456,cargoCount=8;
+static int cash=123456,cargoCount=8,ammoCount=0;
+extern "C" __declspec(dllexport) int __cdecl BridgeFixtureAmmoCount(){return ammoCount;}
+extern "C" __declspec(dllexport) int __cdecl BridgeFixtureCash(){return cash;}
 static float rep=0.25f;
 typedef const std::wstring& WS;
 __declspec(dllexport) void PrintUserCmdText(unsigned client,std::wstring format,...) {
@@ -51,8 +53,8 @@ static int Beam(WS,WS base){
 }
 static std::wstring System(unsigned){return L"li01";}
 static std::wstring Base(unsigned id){return id==13?L"li06_05_base":L"li01_01_base";}
-static int Cargo(WS,std::list<HookCargo>& items,int& hold){HookCargo c={};c.slot=12;c.count=cargoCount;c.arch=999;c.status=0.75f;c.mounted=true;items.push_back(c);hold=50;return 0;}
-static int AddCargo(WS,unsigned arch,int n,bool){if(arch!=999)return 12;cargoCount+=n;return 0;}
+static int Cargo(WS,std::list<HookCargo>& items,int& hold){HookCargo c={};c.slot=12;c.count=cargoCount;c.arch=999;c.status=0.75f;c.mounted=true;items.push_back(c);if(ammoCount){HookCargo a={};a.slot=13;a.arch=1002;a.count=ammoCount;a.status=1;items.push_back(a);}hold=50;return 0;}
+static int AddCargo(WS,unsigned arch,int n,bool){if(arch==1002){ammoCount+=n;return 0;}if(arch!=999)return 12;cargoCount+=n;return 0;}
 static int RemoveCargo(WS,unsigned slot,int n){if(slot!=12)return 12;cargoCount-=n;return 0;}
 static int Rep(WS,WS,float& out){out=rep;return 0;}
 static int SetRep(WS,WS,float v){rep=v;return 0;}
