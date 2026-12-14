@@ -108,7 +108,14 @@ namespace System {
     namespace Market {__declspec(dllexport) int GetPrice(unsigned base,unsigned good,float& out){out=25.0f;return base&&good?0:-2;}}
 
 #undef LOOKUP
-    __declspec(dllexport) unsigned GetNicknameId(const char*){return 123;}
+    __declspec(dllexport) unsigned GetNicknameId(const char* n){
+        if(!strcmp(n,"fixture_gun")||!strcmp(n,"fixture_ship"))return 999;
+        if(!strcmp(n,"fixture_ammo"))return 557;
+        if(!strcmp(n,"fixture_watched"))return 558;
+        if(!strcmp(n,"fixture_nobuy"))return 559;
+        if(!strcmp(n,"li01_01_base"))return 12;
+        return 123;
+    }
     __declspec(dllexport) bool NextBaseID(unsigned& id){if(!id){id=12;return true;}return false;}
     __declspec(dllexport) bool NextSystemID(unsigned& id){if(!id){id=77;return true;}return false;}
     __declspec(dllexport) int GetFullHealth(const unsigned&,unsigned& out){out=1000;return 0;}
@@ -134,3 +141,13 @@ namespace Player {
     }
 }
 }
+
+struct XActivateEquip {unsigned ship;unsigned short slot;bool on;};
+static bool fixtureActive=false;
+struct IServerImpl {
+    __declspec(dllexport) virtual void ActivateEquip(unsigned client,const XActivateEquip& a){
+        if(client==42&&a.ship==900&&a.slot==12&&fixtureBase==0)fixtureActive=a.on;
+    }
+};
+extern "C" __declspec(dllexport) IServerImpl Server;
+extern "C" __declspec(dllexport) int __cdecl BridgeFixtureActivated(){return fixtureActive?1:0;}
