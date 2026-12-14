@@ -13,7 +13,7 @@ using FLHook.NET;
 
 public sealed class Warehouse : Plugin {
     private WarehouseStore store;
-    private bool enabled;
+    private bool enabled,uiEnabled;
     private int maximum=100000;
     private readonly HashSet<string> excluded=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> busy=new HashSet<string>(StringComparer.Ordinal);
@@ -25,6 +25,7 @@ public sealed class Warehouse : Plugin {
                 if(!StockPorts.Section(e,"General"))continue;
                 string value=IndustryData.Clean(e.Value);
                 if(StockPorts.Key(e,"enabled"))enabled=IndustryData.Yes(value);
+                else if(StockPorts.Key(e,"ui_enabled"))uiEnabled=IndustryData.Yes(value);
                 else if(StockPorts.Key(e,"max_transfer"))maximum=IndustryData.Int(value,1,WarehouseStore.MaxTransfer);
                 else if(StockPorts.Key(e,"deny_base"))excluded.Add(value);
             }
@@ -150,9 +151,10 @@ public sealed class Warehouse : Plugin {
         VerifyIdentity(p,owner,character,baseId,path);
         if(Count(p.Cargo,arch)!=expected||SavedCount(path,arch)!=expected)throw new IOException("Saved cargo count mismatch");
     }
-    private void Transfer(Player p,string owner,string token,string countToken,bool deposit){
-        if(store.Pending(owner).Length!=0){p.Reply("ERR Unresolved warehouse transfer. Contact administrator.");return;}
-        if(!Industry.Available){p.Reply("ERR common.dll ABI not approved; cargo transfer disabled.");return;}
+    private void Transfer(Player p,string owner,string token,string countToken,bool deposit,Action<string> reply=null){
+        if(reply==null)reply=message=>p.Reply(message);
+        if(store.Pending(owner).Length!=0){reply("ERR Unresolved warehouse transfer. Contact administrator.");return;}
+        if(!Industry.Available){reply("ERR common.dll ABI not approved; cargo transfer disabled.");return;}
         string baseName,label;uint system;
         uint baseId=Docked(p,out baseName,out system),arch=Resolve(token,out label);
         float volume=Industry.Volume(arch);
@@ -192,13 +194,13 @@ public sealed class Warehouse : Plugin {
             }else p.AddCargo(arch,n);
             ConfirmSave(p,owner,character,baseId,path,arch,after);
             store.Complete(owner,tx);
-            p.Reply("OK "+(deposit?"Stored ":"Retrieved ")+n+" x "+label+" at "+baseName+".");
+            reply("OK "+(deposit?"Stored ":"Retrieved ")+n+" x "+label+" at "+baseName+".");
         }catch(Exception e){
             if(tx==null)throw;
             // No replay or refund on uncertain engine results. A withdrawal is already
             // reserved and a deposit is not yet credited. Only offline reconciliation.
             Log("WAREHOUSE PENDING "+tx+" "+character+" "+e);
-            p.Reply("ERR Transfer "+tx+" requires administrator reconciliation. Further transfers locked.");
+            reply("ERR Transfer "+tx+" requires administrator reconciliation. Further transfers locked.");
         }finally{busy.Remove(owner);}
     }
     private void List(Player p,string owner,uint baseId,int page){
@@ -208,6 +210,118 @@ public sealed class Warehouse : Plugin {
         foreach(var row in rows)p.Reply(row.BaseName+" | "+row.Nickname+" ["+row.ArchetypeId+"] x "+Number(row.Quantity));
         if(rows.Length==20)p.Reply("Next page: /wh "+(baseId==0?"assets ":"list ")+(page+1));
     }
+
+    // Versioned, bounded private server-to-client frames. No client account/base ID
+    // is trusted. The native UI will consume these instead of presenting chat.
+    private sealed class UiTicket {
+        public string Id,Owner,Character;
+        public uint Base;
+        public bool Deposit;
+        public long Expires;
+        public readonly Dictionary<uint,long> Quantities=new Dictionary<uint,long>();
+    }
+    private readonly Dictionary<uint,UiTicket> uiTickets=new Dictionary<uint,UiTicket>();
+    private readonly Dictionary<uint,long> uiLast=new Dictionary<uint,long>();
+    private static readonly System.Diagnostics.Stopwatch uiClock=System.Diagnostics.Stopwatch.StartNew();
+    private static string Enc(string value){return Convert.ToBase64String(Encoding.UTF8.GetBytes(value??""));}
+    private static bool HexId(string value){
+        if(value==null||value.Length!=32)return false;
+        foreach(char ch in value)if(!((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')))return false;
+        return true;
+    }
+    private static void Frame(Player p,string request,string type,params string[] fields){
+        string text="WH1|"+request+"|"+type+(fields.Length==0?"":"|"+String.Join("|",fields));
+        if(text.Length>700||text.IndexOfAny(new[]{'<','>','&','\r','\n','\0'})>=0)
+            throw new InvalidOperationException("Invalid warehouse frame");
+        p.SendXml("<TEXT>"+text+"</TEXT>");
+    }
+    private void Snapshot(Player p,string request,string owner,string mode,int page){
+        uiTickets.Remove(p.Id);
+        LoadCatalog();
+        uint b=0,system=0;string name="";
+        bool mutable=mode=="cargo"||mode=="local";
+        if(mutable)b=Docked(p,out name,out system);
+        else if(mode!="assets")throw new InvalidOperationException("Unknown snapshot mode");
+        else {var loc=p.Location;b=loc.BaseId;system=loc.SystemId;}
+        var result=new List<WarehouseLine>();
+        bool more=false;
+        if(mode=="cargo"){
+            var cargo=p.Cargo;var ids=new SortedSet<uint>();
+            foreach(var item in cargo.Items)if(item.Count>0&&!item.Mounted&&!item.Mission)ids.Add(item.ArchetypeId);
+            var rows=new List<WarehouseLine>();
+            foreach(uint arch in ids){
+                try{
+                    if(!Market.IsCommodity(arch)||Archetypes.FromGood(arch)!=arch)continue;
+                    int n=Count(cargo,arch);if(n>0)rows.Add(new WarehouseLine{BaseId=b,SystemId=system,ArchetypeId=arch,BaseName=name,Nickname=Label(arch),Quantity=n});
+                }catch(GameApiException){}catch(InvalidOperationException){}
+            }
+            int skip=(page-1)*20;
+            if(skip<rows.Count)result.AddRange(rows.GetRange(skip,Math.Min(20,rows.Count-skip)));
+            more=rows.Count>skip+20;
+        }else{
+            result.AddRange(store.List(owner,mode=="local"?b:0,page));
+            more=result.Count==20;
+        }
+        bool pending=store.Pending(owner).Length!=0;
+        bool allow=mutable&&!pending&&Industry.Available;
+        var ticket=new UiTicket{Id=Guid.NewGuid().ToString("N"),Owner=owner,Character=p.Name,Base=b,Deposit=mode=="cargo",Expires=uiClock.ElapsedMilliseconds+30000};
+        foreach(var row in result)if(allow)ticket.Quantities[row.ArchetypeId]=row.Quantity;
+        if(allow&&ticket.Quantities.Count>0)uiTickets[p.Id]=ticket;
+        string token=allow&&ticket.Quantities.Count>0?ticket.Id:"-";
+        // BEGIN: mode,page,base,system,ticket,number of rows,more,pending,max transfer
+        Frame(p,request,"BEGIN",mode,Number(page),Number(b),Number(system),token,Number(result.Count),more?"1":"0",pending?"1":"0",Number(maximum));
+        for(int i=0;i<result.Count;i++){
+            var row=result[i];
+            Frame(p,request,"ROW",Number(i),Number(row.BaseId),Number(row.SystemId),Number(row.ArchetypeId),Number(row.Quantity),Enc(row.BaseName),Enc(row.Nickname));
+        }
+        Frame(p,request,"END",Number(result.Count));
+    }
+    [Command("whui")]
+    public void UiRequest(Player p,string args){
+        if(!uiEnabled||!enabled||store==null)return;
+        if(args==null||args.Length>256)return;
+        var a=args.Split(new[]{' ','\t'},StringSplitOptions.RemoveEmptyEntries);
+        if(a.Length<2||!HexId(a[0]))return;
+        string req=a[0];
+        try{
+            long now=uiClock.ElapsedMilliseconds,last;
+            if(uiLast.TryGetValue(p.Id,out last)&&now-last<100){Frame(p,req,"ERROR",Enc("Request rate limit"));return;}
+            uiLast[p.Id]=now;
+            string owner=WarehouseStore.OwnerKey(p);
+            if(a[1]=="snapshot"&&a.Length==4){
+                Snapshot(p,req,owner,a[2],IndustryData.Int(a[3],1,100000));return;
+            }
+            if(a[1]=="move"&&a.Length==5){
+                UiTicket t;
+                if(!HexId(a[2])||!uiTickets.TryGetValue(p.Id,out t)||t.Id!=a[2])
+                    throw new InvalidOperationException("Expired or unknown selection; refresh the warehouse");
+                // Consume before any mutation; retransmitted requests cannot repeat it.
+                uiTickets.Remove(p.Id);
+                string name;uint sys,b=Docked(p,out name,out sys);
+                if(now>t.Expires||t.Owner!=owner||t.Character!=p.Name||b!=t.Base)
+                    throw new InvalidOperationException("Warehouse selection is stale");
+                uint arch=Id(a[3]);int n=IndustryData.Int(a[4],1,maximum);long prior;
+                if(!t.Quantities.TryGetValue(arch,out prior)||prior<n)throw new InvalidOperationException("Item or quantity was not in the selected page");
+                long current=t.Deposit?Count(p.Cargo,arch):store.Quantity(owner,b,arch);
+                if(current!=prior)throw new InvalidOperationException("Quantity changed; refresh the warehouse");
+                Transfer(p,owner,Number(arch),Number(n),t.Deposit,
+                    msg=>Frame(p,req,msg.StartsWith("OK ",StringComparison.Ordinal)?"OK":"ERROR",Enc(msg)));
+                return;
+            }
+            throw new InvalidOperationException("Invalid warehouse UI request");
+        }catch(Exception e){
+            Log("Warehouse UI "+req+": "+e.Message);
+            try{Frame(p,req,"ERROR",Enc(e is GameApiException?"Game operation unavailable":e.Message.Length>200?"Operation failed; see server log":e.Message));}catch{}
+        }
+    }
+    public override void OnEvent(GameEvent e){
+        if(e.Type==EventType.Connect||e.Type==EventType.Disconnect||e.Type==EventType.CharacterSelect||
+           e.Type==EventType.CharacterDestroyed||e.Type==EventType.BaseEnter||e.Type==EventType.BaseExit||e.Type==EventType.PlayerLaunch||
+           e.Type==EventType.SystemSwitchOut||e.Type==EventType.Death){
+            uiTickets.Remove(e.ClientId);uiLast.Remove(e.ClientId);
+        }
+    }
+
     public override bool OnCommand(Player p,string command,string arguments){
         if(command!="wh"&&command!="warehouse")return false;
         if(!enabled){p.Reply("Warehouse disabled.");return true;}
