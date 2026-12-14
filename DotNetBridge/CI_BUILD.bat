@@ -18,6 +18,7 @@ cl /nologo /TC /O2 /LD /MT /D_WIN32_WINNT=0x0601 /DWINVER=0x0601 /DSQLITE_WIN32_
 dumpbin /headers "%DIST%\FLHook.NET\warehouse_sqlite3.dll" | findstr /C:"14C machine (x86)" || exit /b 1
 copy /Y WAREHOUSE_V01.md "%DIST%\WAREHOUSE_V01.md" >nul || exit /b 1
 copy /Y WAREHOUSE_UI_PROTOCOL.md "%DIST%\WAREHOUSE_UI_PROTOCOL.md" >nul || exit /b 1
+copy /Y WAREHOUSE_V02.md "%DIST%\WAREHOUSE_V02.md" >nul || exit /b 1
 copy /Y Welcome.cs "%DIST%\FLHook.NET\Plugins\Welcome.cs" >nul || exit /b 1
 copy /Y StockPlugins\*.cs "%DIST%\FLHook.NET\Plugins\" >nul || exit /b 1
 mkdir "%DIST%\FLHook.NET\Defaults"
@@ -138,6 +139,7 @@ echo [General]
 echo enabled = yes
 echo max_transfer = 100000
 echo ui_enabled = yes
+echo purchase_to_warehouse = yes
 ) > "%SMOKE%\flhook_plugins\warehouse.cfg"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%CD%\StockFixture.ps1" -Root "%SMOKE%" || exit /b 1
 copy /Y ApiSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ApiSmokePlugin.cs" >nul || exit /b 1
