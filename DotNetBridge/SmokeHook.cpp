@@ -6,7 +6,7 @@ static bool extPassed=false, reloadOne=false,reloadTwo=false,apiPassed=false,rep
 static unsigned playerCount=1,serverLoad=17;
 static bool stockRep=false,stockHelp=false,stockIFF=false,stockRefresh=false,stockOffline=false;
 static unsigned stockKicks=0,fixtureBeams=0;
-static bool connArmed=false,hookExtPassed=false,pingPassed=false;
+static bool connArmed=false,hookExtPassed=false,pingPassed=false,dronePassed=false,presetPassed=false;
 static unsigned fixtureSent=100,fixtureFailed=10;
 static int fakeAccount=1;
 static std::string acctRoot="accounts\\\\";
@@ -29,6 +29,8 @@ __declspec(dllexport) void PrintUserCmdText(unsigned client,std::wstring format,
     connArmed=connArmed||(value&&wcsstr(value,L"Redirecting undock"));
     hookExtPassed=hookExtPassed||(value&&wcscmp(value,L"HookExt tests passed")==0);
     pingPassed=pingPassed||(value&&wcsstr(value,L"Ping: 42ms"));
+    dronePassed=dronePassed||(value&&wcscmp(value,L"fixture_drone")==0);
+    presetPassed=presetPassed||(value&&wcscmp(value,L"1: fixture message")==0);
     apiPassed=apiPassed||(client==42&&format==L"%ls"&&value&&wcscmp(value,L"API tests passed")==0);
 }
 static bool Valid(unsigned id){return id==42;}
@@ -53,6 +55,8 @@ extern "C" __declspec(dllexport) void __cdecl BridgeFixtureNetworkCounters(unsig
 extern "C" __declspec(dllexport) int __cdecl BridgeHookExtPassed(){return hookExtPassed?1:0;}
 extern "C" __declspec(dllexport) void __cdecl BridgeHookExtReset(){hookExtPassed=false;}
 extern "C" __declspec(dllexport) int __cdecl BridgePingPassed(){return pingPassed?1:0;}
+extern "C" __declspec(dllexport) int __cdecl BridgeDronePassed(){return dronePassed?1:0;}
+extern "C" __declspec(dllexport) int __cdecl BridgePresetPassed(){return presetPassed?1:0;}
 static int Two(WS,WS){return 0;}
 static int Beam(WS,WS base){
     if(base==L"li06_05_base"||base==L"li01_01_base"){
