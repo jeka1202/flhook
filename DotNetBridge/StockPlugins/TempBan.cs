@@ -42,12 +42,14 @@ public sealed class TempBan : Plugin {
             foreach(var p in bans)lines.Add(p.Value.Name+" until "+p.Value.Expires.ToString("u",CultureInfo.InvariantCulture));
             return lines.Count==0?"No active temporary bans":String.Join(Environment.NewLine,lines.ToArray());
         }
+        bool extend=command=="tempbanextend";if(extend)command="tempban";
         if(command!="tempban"&&command!="tempunban")return null;
         if(String.IsNullOrWhiteSpace(name))return "Usage: "+command+" <character>"+(command=="tempban"?" <minutes>":"");
         int minutes=0;
         if(command=="tempban"&&(!Int32.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out minutes)||minutes<1||minutes>525600))
             return "ERR duration must be 1-525600 minutes";
         string id=Accounts.Id(name);Ban previous;bool existed=bans.TryGetValue(id,out previous);
+        if(extend&&existed&&previous.Expires>=DateTime.UtcNow.AddMinutes(minutes))return "OK";
         if(command=="tempunban")bans.Remove(id);
         else bans[id]=new Ban{Name=name,Expires=DateTime.UtcNow.AddMinutes(minutes)};
         try{Persist();}catch{if(existed)bans[id]=previous;else bans.Remove(id);throw;}
