@@ -27,7 +27,7 @@ int main(int argc,char** argv) {
     MineFn mine=nullptr;CollisionFn collision=nullptr,movementUpdate=nullptr;LaunchFn baseEnter=nullptr;
     typedef void (__stdcall *BuyFn)(const void*,unsigned);
     typedef void (__stdcall *AddFn)(unsigned,const void*,int,float,bool,unsigned);
-    BuyFn buy=nullptr,buyAfter=nullptr,sellAfter=nullptr;AddFn add=nullptr;
+    BuyFn buy=nullptr,buyAfter=nullptr,sellAfter=nullptr;AddFn add=nullptr,addAfter=nullptr;
     struct BuyInfo {unsigned base,reserved,good;int count;};
     typedef bool (__cdecl *DamageFn)(unsigned,unsigned);
     typedef void (__cdecl *TimeFn)(double);
@@ -49,6 +49,7 @@ int main(int argc,char** argv) {
         if((int)h.eCallbackID==36)sellAfter=reinterpret_cast<BuyFn>(h.pFunc);
         if((int)h.eCallbackID==66)buy=reinterpret_cast<BuyFn>(h.pFunc);
         if((int)h.eCallbackID==86)add=reinterpret_cast<AddFn>(h.pFunc);
+        if((int)h.eCallbackID==87)addAfter=reinterpret_cast<AddFn>(h.pFunc);
         if((int)h.eCallbackID==88)cashBefore=reinterpret_cast<CashFn>(h.pFunc);
         if((int)h.eCallbackID==154)damage=reinterpret_cast<DamageFn>(h.pFunc);
         if((int)h.eCallbackID==177)time=reinterpret_cast<TimeFn>(h.pFunc);
@@ -330,6 +331,35 @@ int main(int argc,char** argv) {
         location(13,78);
         if(!user(42,L"/wh get fixture_ore 1")||whCount()!=13)return 104;
         if(!user(42,L"/wh put fixture_ore 3")||whCount()!=10)return 105;
+        auto purchased=reinterpret_cast<void(__cdecl*)(int,int)>(GetProcAddress(hook,"BridgeWarehousePurchase"));
+        if(!purchased||!addAfter)return 121;
+        BuyInfo paid={13,0,1005,4};
+        int cashPrior=cashCount();
+        // GFGoodBuy alone must never create inventory.
+        buy(&paid,42);
+        if(*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 122;
+        buyAfter(&paid,42);
+        Sleep(150);update();
+        if(whCount()!=10||cashCount()!=cashPrior)return 123;
+        // Same commodity already aboard. Only the four newly paid units are stored.
+        buy(&paid,42);buyAfter(&paid,42);
+        purchased(4,100);
+        cash(-100,42);addAfter(1005,nullptr,4,1.0f,false,42);
+        Sleep(150);update();
+        if(whCount()!=10||cashCount()!=cashPrior-100)return 124;
+        // Replayed completion callbacks cannot repeat the warehouse deposit.
+        buyAfter(&paid,42);addAfter(1005,nullptr,4,1.0f,false,42);cash(-100,42);
+        Sleep(150);update();
+        if(whCount()!=10||cashCount()!=cashPrior-100)return 125;
+        // A mismatched debit must leave the acquired goods alone.
+        BuyInfo invalid={13,0,1005,2};
+        buy(&invalid,42);buyAfter(&invalid,42);
+        purchased(2,1);
+        addAfter(1005,nullptr,2,1.0f,false,42);cash(-1,42);
+        Sleep(150);update();
+        if(whCount()!=12||cashCount()!=cashPrior-101)return 126;
+        purchased(-2,-1); // fixture reset only
+        puts("PASS: paid NPC commodity auto-store; prior cargo preserved; incomplete, replayed and wrong-price callbacks do not credit stock");
         location(0,77);
         if(!user(42,L"/wh assets")||!user(42,L"/wh put fixture_ore 1")||whCount()!=10)return 106;
         location(12,77);
