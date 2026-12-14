@@ -219,7 +219,7 @@ static bool AcceptFrame(const std::wstring& s){
     if(a[2]==L"PAIR_END"){
         if(a.size()!=3||!q.sides[0].ended||!q.sides[1].ended)return false;
         shown=q;shown.valid=true;shownAt=GetTickCount64();uiReady=true;transactionUnknown=false;
-        ClearSelection();notice=L"Select an item and quantity";CloseRequest();return true;
+        ClearSelection();notice=L"Select an item and quantity";CloseRequest();Log("WH2 paired snapshot accepted.");return true;
     }
     return false;
 }
@@ -318,53 +318,117 @@ static void Button(void* parent,const char* name,float x,float y,const char* mod
     void* b=reinterpret_cast<ButtonFactory>(0x5a0c90)(parent,name,model,nullptr,"ui_select_item",nullptr,pos,nullptr,size,false,false,false,false,0,0,0);
     if(!b||Read<uintptr_t>(b,0)!=buttonTable||Read<void*>(b,4)!=parent)throw 2;
 }
-static void Control(void* root,const char* id,float x,float y,const std::wstring& text,const char* model){
-    char label[64];sprintf_s(label,"%sT",id);
-    Button(root,id,x,y,model);Label(root,label,x+0.10f,y,0.60f,text);
+// Layout measured in the reference 800x600 client area (26px title bar
+// excluded). Factory coordinates are LOCAL to the native parent, not global.
+// From the live screenshots: dealer origin ~(185,188); independent inventory
+// origin ~(403,275); scale ~340px per native unit on both axes.
+// These are reference-space coordinates, not actual desktop mouse pixels.
+struct NativeLayout {
+    float ox,oy,scale;
+    float X(float x) const {return (x-ox)/scale;}
+    float Y(float y) const {return (oy-y)/scale;}
+    float W(float w) const {return w/scale;}
+};
+static const NativeLayout dealerLayout={185.0f,188.0f,340.0f};
+static const NativeLayout inventoryLayout={403.0f,275.0f,340.0f};
+static void LayoutText(void* root,const NativeLayout& l,const char* id,float x,float y,float width,const std::wstring& text){
+    Label(root,id,l.X(x),l.Y(y),l.W(width),text);
 }
-// Main area of original window; no controls below the old lists.
-// Coordinates use the already-tested native normalized space. Actual
-// screen layout (including widescreen mods) must be checked in the game.
+static void LayoutButton(void* root,const NativeLayout& l,const char* id,float x,float y,const char* model){
+    Button(root,id,l.X(x),l.Y(y),model);
+}
+static void LayoutControl(void* root,const NativeLayout& l,const char* id,float x,float y,float width,const std::wstring& text,const char* model){
+    char label[64];sprintf_s(label,"%sT",id);
+    LayoutButton(root,l,id,x,y,model);
+    LayoutText(root,l,label,x+12.0f,y+3.0f,width-12.0f,text);
+}
+static void DrawCategory(void* root,const NativeLayout& l,int i,float x,float y,float width,const wchar_t* caption){
+    char id[32];sprintf_s(id,"FLCW2_cat%d",i);
+    LayoutControl(root,l,id,x,y,width,(i==category?L"> ":L"")+std::wstring(caption),icons[i]);
+}
+static std::wstring ActionLabel(){
+    return chosenSide<0?L"Confirm":context==1?(chosenSide?L"BUY":L"SELL"):(chosenSide?L"LOAD":L"STORE");
+}
+static std::wstring QuantityLabel(){
+    std::wstring q=L"Qty "+std::to_wstring(amount);
+    if(context==1&&chosenSide>=0&&chosenRow>=0&&Limit()>0)
+        q+=L" | $"+std::to_wstring((long long)shown.sides[chosenSide].rows[chosenRow].price*amount);
+    return q;
+}
+static void DrawPane(void* root,const NativeLayout& l,int side,float left,float right,float headY,float rowY,float rowStep,float pageY){
+    Pane& t=shown.sides[side];
+    char id[32];sprintf_s(id,"FLCW2_head%d",side);
+    LayoutText(root,l,id,left,headY,right-left,context==1?(side?L"DEALER":L"WAREHOUSE"):(side?L"WAREHOUSE":L"SHIP CARGO"));
+    for(int i=0;i<5;i++){
+        const float y=rowY+i*rowStep;
+        char key[32],label[32],detail[32];
+        sprintf_s(key,"FLCW2_row%d%d",side,i);
+        sprintf_s(label,"FLCW2_val%d%d",side,i);
+        sprintf_s(detail,"FLCW2_detail%d%d",side,i);
+        bool available=shown.valid&&i<(int)t.rows.size();
+        LayoutButton(root,l,key,left+11.0f,y,rightArrow);
+        std::wstring name,info;
+        if(available){
+            const Row& r=t.rows[i];
+            name=(chosenSide==side&&chosenRow==i?L"> ":L"")+Short(r.name,24);
+            if(context==1){
+                info=(side?L"Can buy: ":L"Stock: ")+std::to_wstring(r.qty);
+                info+=r.price?L"  $"+std::to_wstring(r.price):L"  N/A";
+            }else info=L"Quantity: "+std::to_wstring(r.qty);
+        }else if(i==0&&shown.valid)name=L"(empty)";
+        LayoutText(root,l,label,left+24.0f,y-5.0f,right-left-28.0f,name);
+        LayoutText(root,l,detail,left+24.0f,y+8.0f,right-left-28.0f,info);
+    }
+    char prev[32],next[32],pg[32];sprintf_s(prev,"FLCW2_prev%d",side);sprintf_s(next,"FLCW2_next%d",side);sprintf_s(pg,"FLCW2_page%d",side);
+    LayoutButton(root,l,prev,left+15.0f,pageY,arrow);
+    LayoutButton(root,l,next,right-15.0f,pageY,rightArrow);
+    LayoutText(root,l,pg,left+30.0f,pageY+3.0f,right-left-60.0f,L"Page "+std::to_wstring(pages2[side])+(t.more?L" +":L""));
+}
+static void RenderDealer(void* root){
+    const auto& l=dealerLayout;
+    // Left and right stock frames remain separate. Only the central stock
+    // information card is used for categories and transaction controls.
+    DrawPane(root,l,0,31,260,123,178,34,365);
+    DrawPane(root,l,1,546,769,123,178,34,365);
+    LayoutText(root,l,"FLCW2_cash",31,140,229,L"Credits $"+std::to_wstring(shown.cash));
+    LayoutText(root,l,"FLCW2_title",300,119,200,L"WAREHOUSE");
+    LayoutText(root,l,"FLCW2_base",300,136,200,Short(shown.baseName,25));
+    DrawCategory(root,l,0,312,161,93,L"Goods");
+    DrawCategory(root,l,1,412,161,93,L"Internal");
+    DrawCategory(root,l,2,312,188,93,L"External");
+    DrawCategory(root,l,3,412,188,93,L"Weapons");
+    DrawCategory(root,l,4,312,215,180,L"Ammo");
+    LayoutText(root,l,"FLCW2_quantity",300,244,200,QuantityLabel());
+    LayoutControl(root,l,"FLCW2_minus",312,265,90,L"- Qty",arrow);
+    LayoutControl(root,l,"FLCW2_plus",412,265,90,L"+ Qty",rightArrow);
+    LayoutControl(root,l,"FLCW2_step",312,291,90,L"Step "+std::to_wstring(steps[stepIndex]),arrow);
+    LayoutControl(root,l,"FLCW2_max",412,291,90,L"MAX",rightArrow);
+    LayoutControl(root,l,"FLCW2_action",312,321,190,ActionLabel(),rightArrow);
+    LayoutControl(root,l,"FLCW2_refresh",312,347,190,L"Refresh",arrow);
+    LayoutText(root,l,"FLCW2_status",299,375,202,Short(notice,32));
+}
+static void RenderInventory(void* root){
+    const auto& l=inventoryLayout;
+    // The standalone inventory uses ONE central frame, not the dealer
+    // origin. Split the interior into two columns without a lower overlay.
+    LayoutText(root,l,"FLCW2_title",171,107,458,L"WAREHOUSE | "+Short(shown.baseName,25));
+    LayoutText(root,l,"FLCW2_cash",171,123,458,L"Credits $"+std::to_wstring(shown.cash));
+    const wchar_t* brief[]={L"Goods",L"Int.",L"Ext.",L"Guns",L"Ammo"};
+    for(int i=0;i<5;i++)DrawCategory(root,l,i,164+i*99.0f,143,91,brief[i]);
+    DrawPane(root,l,0,160,393,166,191,29,338);
+    DrawPane(root,l,1,411,644,166,191,29,338);
+    LayoutControl(root,l,"FLCW2_minus",164,360,77,L"- Qty",arrow);
+    LayoutControl(root,l,"FLCW2_plus",245,360,77,L"+ Qty",rightArrow);
+    LayoutControl(root,l,"FLCW2_step",326,360,77,L"Step "+std::to_wstring(steps[stepIndex]),arrow);
+    LayoutControl(root,l,"FLCW2_max",407,360,69,L"MAX",rightArrow);
+    LayoutControl(root,l,"FLCW2_action",480,360,78,ActionLabel(),rightArrow);
+    LayoutControl(root,l,"FLCW2_refresh",564,360,80,L"Refresh",arrow);
+    LayoutText(root,l,"FLCW2_quantity",260,382,378,QuantityLabel()+L" | Free hold "+shown.hold);
+    LayoutText(root,l,"FLCW2_status",159,403,484,Short(notice,78));
+}
 static void RenderPair(void* root){
     if(!uiReady)return;
-    Label(root,"FLCW2_title",-1.54f,0.66f,3.0f,
-        L"WAREHOUSE  |  "+shown.baseName+L"  |  Credits "+std::to_wstring(shown.cash));
-    for(int i=0;i<5;i++){
-        char id[32];sprintf_s(id,"FLCW2_cat%d",i);
-        Control(root,id,-1.54f+i*0.65f,0.52f,(i==category?L"> ":L"")+std::wstring(cats[i]),icons[i]);
-    }
-    for(int side=0;side<2;side++){
-        float x=side?0.15f:-1.54f;
-        Pane& t=shown.sides[side];
-        char id[32];sprintf_s(id,"FLCW2_head%d",side);
-        Label(root,id,x,0.35f,1.35f,context==1?(side?L"MERCHANT":L"WAREHOUSE"):(side?L"WAREHOUSE":L"SHIP CARGO"));
-        for(int i=0;i<5;i++){
-            char key[32],label[32];sprintf_s(key,"FLCW2_row%d%d",side,i);sprintf_s(label,"FLCW2_val%d%d",side,i);
-            Button(root,key,x,0.19f-i*0.115f,rightArrow);
-            std::wstring s;
-            if(shown.valid&&i<(int)t.rows.size()){
-                Row& r=t.rows[i];s=(chosenSide==side&&chosenRow==i?L"> ":L"")+r.name;
-                s+=L"  x"+std::to_wstring(r.qty);
-                if(context==1)s+=r.price?L"  $"+std::to_wstring(r.price):L"  N/A";
-            }
-            Label(root,label,x+0.12f,0.19f-i*0.115f,1.30f,s);
-        }
-        char prev[32],next[32],pg[32];sprintf_s(prev,"FLCW2_prev%d",side);sprintf_s(next,"FLCW2_next%d",side);sprintf_s(pg,"FLCW2_page%d",side);
-        Button(root,prev,x,-0.43f,arrow);Button(root,next,x+1.20f,-0.43f,rightArrow);
-        Label(root,pg,x+0.22f,-0.43f,0.85f,L"Page "+std::to_wstring(pages2[side]));
-    }
-    Control(root,"FLCW2_minus",-1.54f,-0.56f,L"- Qty",arrow);
-    Control(root,"FLCW2_plus",-0.99f,-0.56f,L"+ Qty",rightArrow);
-    Control(root,"FLCW2_step",-0.44f,-0.56f,L"Step "+std::to_wstring(steps[stepIndex]),arrow);
-    Control(root,"FLCW2_max",0.16f,-0.56f,L"MAX",rightArrow);
-    Control(root,"FLCW2_action",0.65f,-0.56f,chosenSide<0?L"Confirm":context==1?(chosenSide?L"BUY":L"SELL"):(chosenSide?L"LOAD":L"STORE"),rightArrow);
-    Control(root,"FLCW2_refresh",1.23f,-0.56f,L"Refresh",arrow);
-    std::wstring q=L"Quantity "+std::to_wstring(amount);
-    if(context==2)q+=L"  |  Free hold "+shown.hold;
-    if(context==1&&chosenSide>=0&&chosenRow>=0&&Limit()>0)
-        q+=L"  |  Total $"+std::to_wstring((long long)shown.sides[chosenSide].rows[chosenRow].price*amount);
-    Label(root,"FLCW2_quantity",-1.54f,-0.66f,3.0f,q);
-    Label(root,"FLCW2_status",-1.54f,-0.75f,3.0f,notice);
+    if(context==1)RenderDealer(root);else RenderInventory(root);
     SetOwnVisible(root,true);
 }
 static void Leave(void* root){
