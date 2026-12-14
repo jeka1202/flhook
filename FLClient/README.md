@@ -1,44 +1,15 @@
-# Native warehouse panes — development audit v0.3.1
+# FLClient.NET Warehouse: native paired UI (Windows x86)
 
-This branch removes the v0.3 lower overlay completely. The client audit hooks
-the two original windows separately, without changing their labels, lists,
-inputs, market functions or ship data. It requests a read-only warehouse
-snapshot on window entry and records the real native control tree, coordinates,
-vtable types and selection field. No buy, sell, deposit or withdrawal requests
-are sent by this client. The current server v0.3 remains usable.
+This is the client for Warehouse.NET v0.4 and the WH2 paired-pane protocol. It replaces the presentation inside the stock `NN_Dealer` and docked `NN_Inventory`, not with a separate window. This is a test build: CI checks the DLL and WH2 parser, not rendering or mouse input in Freelancer. Item-specific original icons are not implemented in this build; category icons are used.
 
-## Layout contract for the next native binding
+## First test: Commodity Trader
 
-* NPC dealer: original merchant on the right, warehouse replaces the ship
-  inventory presentation on the left. Central native quantity/confirmation UI.
-  Purchase and sale use the local warehouse, not the ship hold.
-* Docked personal inventory: original ship inventory on the left, warehouse
-  on the right. Center controls load/unload with hold and ammo validation.
-* In space: ordinary personal inventory only.
-* Five categories, original item images and names, native scrolling and controls.
-  No bottom overlay, no fake cargo entries or market prices.
+Use an isolated test client, test server with Warehouse.NET v0.4 (paired snapshots and direct sales), and a disposable character. Do not start on a live server.
 
-Static evidence from the supplied PE32: NN_Dealer vtable 0x5D192C/update
-0x47FEF0; NN_Inventory vtable 0x5D0EEC/update 0x47B310; dealer+0x974
-links the paired inventory, inventory+0x360 links back. The common row widgets
-are ItemName01..05, ItemQuantity01..05, ItemView01..05, ItemMesh1..5,
-ItemButton1..5, etc. Native filters exist. The live UI tree must be checked
-because the child hierarchy, actual geometry and widget availability vary by
-context. Do not replace displayed rows until the backing native handlers are
-routed safely.
+1. Close Freelancer and FLServer. Extract the client package into the test client's `EXE` directory and run `INSTALL_WAREHOUSE.bat`. The installer checks the exact game executable and supporting DLLs and backs up `dacom.ini`. Stop on a hash mismatch; don't bypass it.
+2. Log in, dock and open **Commodity Trader**. Expect **Warehouse** on the left and **Merchant** on the right. Check that the base name, credits, two lists, and native Close control appear. The warehouse UI only replaces the original controls after a valid WH2 response.
+3. Select a cheap item on the right and buy one unit. Expect the warehouse count to increase, credits to decrease by the displayed total, and the ship hold to remain unchanged.
+4. Select that item on the left and sell one unit. Expect the warehouse count to decrease, credits to increase by the sale price, and the ship hold to remain unchanged. Close and reopen the dealer to confirm the saved result.
+5. On failure, keep one screenshot and `EXE/FLClientWarehouse.log`. “paired native UI ready” only confirms the client hooks loaded; “Warehouse trade pair requested” confirms the dealer handler ran, not that the server returned a valid snapshot. Do not repeat a transaction after a missing confirmation; refresh and inspect the quantities first.
 
-Server preparation: WH2 select <shop|cargo|local> <archetype-id> returns one
-verified row and a one-use ticket; the existing act endpoint revalidates the
-ticket. Direct purchase never calls AddCargo. Direct sale is not implemented.
-
-## Optional one-pass diagnostic
-
-Close game; replace client FLClientWarehouse.dll with this audit DLL. No
-server update required for the audit. Existing dacom.ini entry can stay.
-Open Commodity Trader, click two different real goods; close dealer, open
-personal inventory on a docked planet, click an actual unmounted cargo item,
-close inventory and launch to space; open personal inventory again. Close
-game and send EXE/FLClientWarehouse.log. This version does NOT display the
-new warehouse panes; it is an ABI/transport audit. Older logs may be in
-FLClientProbe.log due to the v0.3 filename bug. No actual game data files
-bundled. CI verifies only compilation and the protocol parser, not live ABI.
+To disable the warehouse client, close the game and run `REMOVE_WAREHOUSE.bat`. It removes the client DLL's loader entry, not the files. The original `dacom.ini.flclient-original` backup is retained; uninstall does not re-enable the older probe automatically.
