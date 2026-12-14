@@ -37,13 +37,15 @@ static void Log(const char* text) {
         WriteFile(f,"\r\n",2,&written,nullptr); CloseHandle(f);
     }
 }
-static bool HashMatches(HMODULE hook,const char* expected) {
+static bool HashMatches(HMODULE hook,const char* expected,std::string* diagnostic=nullptr) {
+    if(diagnostic) *diagnostic="module not loaded";
     if(!hook) return false;
     wchar_t path[32768]; DWORD n=GetModuleFileNameW(hook,path,32768);
-    if(!n || n>=32768) return false;
+    if(!n || n>=32768) {if(diagnostic)*diagnostic="GetModuleFileNameW failed";return false;}
+    if(diagnostic){char name[32768]={};WideCharToMultiByte(CP_UTF8,0,path,-1,name,sizeof(name),nullptr,nullptr);*diagnostic=std::string("loaded path=")+name;}
     HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,
         OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if(f==INVALID_HANDLE_VALUE) return false;
+    if(f==INVALID_HANDLE_VALUE){if(diagnostic)*diagnostic+="; open error="+std::to_string(GetLastError());return false;}
     HCRYPTPROV prov=0; HCRYPTHASH hash=0; bool ok=false;
     if(CryptAcquireContextW(&prov,nullptr,nullptr,PROV_RSA_AES,CRYPT_VERIFYCONTEXT) &&
        CryptCreateHash(prov,CALG_SHA_256,0,0,&hash)) {
@@ -58,8 +60,10 @@ static bool HashMatches(HMODULE hook,const char* expected) {
             char hex[65]; const char* digits="0123456789abcdef";
             for(int i=0;i<32;i++) {hex[i*2]=digits[digest[i]>>4];hex[i*2+1]=digits[digest[i]&15];}
             hex[64]=0; ok=strcmp(hex,expected)==0;
+            if(diagnostic)*diagnostic+=std::string("; actual SHA256=")+hex;
         }
     }
+    if(diagnostic&&diagnostic->find("actual SHA256=")==std::string::npos)*diagnostic+="; hash calculation failed";
     if(hash) CryptDestroyHash(hash); if(prov) CryptReleaseContext(prov,0); CloseHandle(f);
     return ok;
 }
@@ -119,7 +123,7 @@ static int __stdcall OnUpdate() {
     returncode=DEFAULT_RETURNCODE;
     if(InterlockedCompareExchange(&state,1,0)==0) {
         gameThread=GetCurrentThreadId();
-        bool ok=false; try {ok=StartClr();} catch(...) {Log("CLR initialization exception");}
+        bool ok=false; try {InitCommon();ok=StartClr();} catch(...) {Log("CLR initialization exception");}
         InterlockedExchange(&state,ok?2:-1);
     }
     TickEvents();
@@ -180,11 +184,10 @@ __declspec(dllexport) PLUGIN_INFO* Get_PluginInfo() {
     engineVerified=HashMatches(GetModuleHandleW(L"server.dll"),"e24d42c5c722dbf03a3af08ccf6da7902c62d69249f07c4e85d4bc327b66a338");
 #endif
     Log(engineVerified?"Extended server.dll API enabled":"Extended server.dll API unavailable (unverified engine)");
-    InitCommon();
     printFn=reinterpret_cast<PrintFn>(GetProcAddress(hook,BRIDGE_PRINT_EXPORT));
     if(!printFn) {Log("PrintUserCmdText export missing");return nullptr;}
     PLUGIN_INFO* p=new PLUGIN_INFO();
-    p->sName="FLHook.NET Bridge v0.5.0";p->sShortName="dotnet";
+    p->sName="FLHook.NET Bridge v0.5.0 / Warehouse 0.2.1";p->sShortName="dotnet";
     p->bMayPause=false;p->bMayUnload=false;p->ePluginReturnCode=&returncode;
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUpdate,PLUGIN_HkIServerImpl_Update,0));
     p->lstHooks.push_back(PLUGIN_HOOKINFO((FARPROC*)&OnUserCommand,PLUGIN_UserCmd_Process,0));
