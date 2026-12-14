@@ -18,15 +18,15 @@ static void TickEvents() {
     ULONGLONG now=GetTickCount64();
     if(now-lastTick>=100) {lastTick=now;Emit(EvTick,0,0,0);}
 }
-static void __stdcall OnConnectAfter(unsigned client) {returncode=DEFAULT_RETURNCODE;ResetPurchase(client);Emit(EvConnect,client,0,0);}
-static void __stdcall OnDisconnectAfter(unsigned client,int reason) {returncode=DEFAULT_RETURNCODE;ResetPurchase(client);Emit(EvDisconnect,client,(unsigned)reason,0);}
+static void __stdcall OnConnectAfter(unsigned client) {returncode=DEFAULT_RETURNCODE;ResetMovement(client);ResetPurchase(client);Emit(EvConnect,client,0,0);}
+static void __stdcall OnDisconnectAfter(unsigned client,int reason) {returncode=DEFAULT_RETURNCODE;ResetMovement(client);ResetPurchase(client);Emit(EvDisconnect,client,(unsigned)reason,0);}
 static void __stdcall OnLoginAfter(const void*,unsigned client) {returncode=DEFAULT_RETURNCODE;Emit(EvLogin,client,0,0);}
-static void __stdcall OnCharAfter(const void*,unsigned client) {returncode=DEFAULT_RETURNCODE;ResetPurchase(client);Emit(EvCharacter,client,0,0);}
-static void __stdcall OnLaunchAfter(unsigned ship,unsigned client) {returncode=DEFAULT_RETURNCODE;ResetPurchase(client);Emit(EvLaunch,client,ship,0);}
-static void __stdcall OnEnterAfter(unsigned base,unsigned client) {returncode=DEFAULT_RETURNCODE;Emit(EvBaseEnter,client,base,0);}
+static void __stdcall OnCharAfter(const void*,unsigned client) {returncode=DEFAULT_RETURNCODE;ResetMovement(client);ResetPurchase(client);Emit(EvCharacter,client,0,0);}
+static void __stdcall OnLaunchAfter(unsigned ship,unsigned client) {returncode=DEFAULT_RETURNCODE;ResetMovement(client);ResetPurchase(client);Emit(EvLaunch,client,ship,0);}
+static void __stdcall OnEnterAfter(unsigned base,unsigned client) {returncode=DEFAULT_RETURNCODE;ResetMovement(client);Emit(EvBaseEnter,client,base,0);}
 static void __stdcall OnExitAfter(unsigned base,unsigned client) {returncode=DEFAULT_RETURNCODE;ResetPurchase(client);Emit(EvBaseExit,client,base,0);}
 static void __stdcall OnJumpAfter(unsigned system,unsigned ship) {returncode=DEFAULT_RETURNCODE;Emit(EvJump,0,system,ship);}
-static void __stdcall OnSwitchAfter(unsigned ship,unsigned client) {returncode=DEFAULT_RETURNCODE;Emit(EvSwitchOut,client,ship,0);}
+static void __stdcall OnSwitchAfter(unsigned ship,unsigned client) {returncode=DEFAULT_RETURNCODE;ResetMovement(client);Emit(EvSwitchOut,client,ship,0);}
 static void __stdcall OnLaunchCompleteAfter(unsigned base,unsigned ship) {returncode=DEFAULT_RETURNCODE;Emit(EvLaunchComplete,0,base,ship);}
 static void __cdecl OnDeath(const std::wstring& message,unsigned system,unsigned victim,unsigned killer) {returncode=DEFAULT_RETURNCODE;Emit(EvDeath,victim,killer,system,message.c_str());}
 static void __cdecl OnBaseDestroyed(unsigned object,unsigned killer) {returncode=DEFAULT_RETURNCODE;Emit(EvBaseDestroyed,killer,object,0);}
