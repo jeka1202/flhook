@@ -64,7 +64,7 @@ namespace SpaceObj {
 #define SFLOAT(name,v) __declspec(dllexport) int name(const unsigned& id,float& out){out=v;return id==900?0:3;}
     SUINT(GetCargoSpaceOccupied,15) SUINT(GetDockingTarget,901) SUINT(GetVoiceID,222)
     // Match the real binary: GetArchetypeID consumes a Good ID (not a live object ID).
-    __declspec(dllexport) int GetArchetypeID(const unsigned& good,unsigned& out){out=good==555?999:good==556?1001:good==557?1002:good==1005?1005:0;return out?0:-2;}
+    __declspec(dllexport) int GetArchetypeID(const unsigned& good,unsigned& out){out=good==555?999:good==556?1001:good==557?1002:good>=1005&&good<=1009?good:0;return out?0:-2;}
     __declspec(dllexport) int GetGoodID(const unsigned& object,unsigned& out){out=object==900?555:object==901?556:0;return out?0:-2;}
     SFLOAT(GetMass,250.5f) SFLOAT(GetRelativeHealth,fraction)
 #undef SUINT
@@ -99,12 +99,16 @@ namespace System {
         else if(!strcmp(nick,"ge_s_repair_01"))out=1003;
         else if(!strcmp(nick,"ge_s_battery_01"))out=1004;
         else if(!strcmp(nick,"fixture_ore"))out=1005;
+        else if(!strcmp(nick,"wh_internal"))out=1006;
+        else if(!strcmp(nick,"wh_external"))out=1007;
+        else if(!strcmp(nick,"wh_weapon"))out=1008;
+        else if(!strcmp(nick,"wh_ammo"))out=1009;
         else out=888;
         return 0;
     }
     __declspec(dllexport) int GetSystemID(unsigned& out,const char* nick){out=!strcmp(nick,"li06")?78:!strcmp(nick,"iw09")?79:77;return 0;}
     __declspec(dllexport) int GetBaseID(unsigned& out,const char* nick){out=!strcmp(nick,"li06_05_base")?13:12;return 0;}
-    __declspec(dllexport) int GetGoodID(unsigned& out,const char* nick){out=!strcmp(nick,"fixture_allowed")?556:!strcmp(nick,"fixture_ammo")?557:!strcmp(nick,"fixture_ore")?1005:555;return 0;}
+    __declspec(dllexport) int GetGoodID(unsigned& out,const char* nick){out=!strcmp(nick,"fixture_allowed")?556:!strcmp(nick,"fixture_ammo")?557:!strcmp(nick,"fixture_ore")?1005:!strcmp(nick,"wh_internal")?1006:!strcmp(nick,"wh_external")?1007:!strcmp(nick,"wh_weapon")?1008:!strcmp(nick,"wh_ammo")?1009:555;return 0;}
     __declspec(dllexport) int IsCommodity(const unsigned& id,bool& out){out=fixtureCommodity||id==1005;return 0;}
     namespace Market {__declspec(dllexport) int GetPrice(unsigned base,unsigned good,float& out){out=25.0f;return base&&good?0:-2;}}
 
