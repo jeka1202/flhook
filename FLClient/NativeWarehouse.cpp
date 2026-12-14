@@ -102,6 +102,24 @@ bool Init(){
 }
 }
 extern "C" __declspec(dllexport) LONG __cdecl FLClientWarehouseStatus(){return status;}
+extern "C" __declspec(dllexport) int __cdecl FLClientWarehouseProtocolTest(){
+    if(status!=-1)return 0;
+    try{
+        const std::wstring id=L"0123456789abcdef0123456789abcdef";
+        const std::wstring prefix=L"WH2|"+id+L"|";
+        mode=L"local";category=2;page=1;rows.clear();ticket.clear();
+        request=id;busyRequest=true;actionRequest=false;gotBegin=false;requestTime=GetTickCount64();
+        inbox={prefix+L"BEGIN|local|2|1|12|"+id+L"|1|0|0|100000|123456",prefix+L"ROW|0|1007|25|0|U2hpZWxk",prefix+L"END|1"};
+        ProcessFrames();
+        if(busyRequest||rows.size()!=1||rows[0].arch!=1007||rows[0].qty!=25||rows[0].name!=L"Shield"||ticket!=id)return 0;
+        rows.clear();ticket.clear();request=id;busyRequest=true;actionRequest=false;gotBegin=false;requestTime=GetTickCount64();
+        inbox={prefix+L"BEGIN|local|2|1|12|"+id+L"|2|0|0|100000|123456",prefix+L"ROW|0|1007|25|0|U2hpZWxk",prefix+L"END|2"};
+        ProcessFrames();
+        if(!busyRequest||!rows.empty())return 0;
+        CloseRequest();ticket.clear();
+        return 1;
+    }catch(...){return 0;}
+}
 BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID reserved){
     if(reason==DLL_PROCESS_ATTACH){
         DisableThreadLibraryCalls(module);
