@@ -2,6 +2,7 @@
 #include <cwchar>
 #include <cstdarg>
 #include <cstring>
+#include <cstdio>
 static bool extPassed=false, reloadOne=false,reloadTwo=false,apiPassed=false,replied=false, banned=false,reserved=false,npcDisabled=false;
 static unsigned playerCount=1,serverLoad=17;
 static bool stockRep=false,stockHelp=false,stockIFF=false,stockRefresh=false,stockOffline=false;
@@ -11,6 +12,7 @@ static unsigned fixtureSent=100,fixtureFailed=10;
 static int fakeAccount=1;
 static std::string acctRoot="accounts\\\\";
 static int cash=123456,cargoCount=8,ammoCount=0;
+static int warehouseMode=0,warehouseCount=20;static bool warehouseFail=false;
 extern "C" __declspec(dllexport) int __cdecl BridgeFixtureAmmoCount(){return ammoCount;}
 extern "C" __declspec(dllexport) int __cdecl BridgeFixtureCash(){return cash;}
 static float rep=0.25f;
@@ -42,13 +44,27 @@ static int Cash(WS name,int& n){if(name!=L"id 42")return 3;n=cash;return 0;}
 static int AddCash(WS name,int n){if(name!=L"id 42")return 3;cash+=n;return 0;}
 static int Send(unsigned id,WS){return id==42?0:3;}
 static int One(WS){return 0;}
+static int WarehouseSave(WS){
+    if(!warehouseMode)return 0;
+    char text[512];sprintf_s(text,"[Player]\r\nname = CI Pilot\r\nmoney = 12345\r\nship_archetype = 999\r\ntstamp = 0,0\r\n");
+    if(warehouseCount>0){char cargo[100];sprintf_s(cargo,"cargo = 1005, %d, , , 0\r\n",warehouseCount);strcat_s(text,cargo);}
+    FILE* file=nullptr;if(fopen_s(&file,"accounts\\fixture\\warehousepilot.fl","wb")||!file)return 3;
+    if(warehouseMode==2){
+        fwrite("FLS1",1,4,file);const char* key="Gene";
+        for(size_t i=0;i<strlen(text);i++)fputc((unsigned char)text[i]^(((key[i%4]+i)&255)|128),file);
+    }else fwrite(text,1,strlen(text),file);
+    return fclose(file)==0?0:3;
+}
+extern "C" __declspec(dllexport) void __cdecl BridgeWarehouseMode(int mode){warehouseMode=mode;WarehouseSave(L"id 42");}
+extern "C" __declspec(dllexport) int __cdecl BridgeWarehouseCount(){return warehouseCount;}
+extern "C" __declspec(dllexport) void __cdecl BridgeWarehouseFail(){warehouseFail=true;}
 static int Kick(WS){stockKicks++;return 0;}
 static int KickReason(WS,WS){stockOffline=true;stockKicks++;return 0;}
 static void* Account(WS name){return (name==L"CI Pilot"||name==L"CI Pilot 2")?&fakeAccount:nullptr;}
 static std::wstring AccountId(void*){return L"fixture-account";}
 static unsigned Online(void*){return stockOffline?0xffffffff:42;}
 static int AccountDir(void*,std::wstring& dir){dir=L"fixture";return 0;}
-static int CharFile(WS name,std::wstring& file){if(name==L"CI Pilot")file=L"pilot";else if(name==L"CI Pilot 2")file=L"pilot2";else return 3;return 0;}
+static int CharFile(WS name,std::wstring& file){if(name==L"CI Pilot")file=warehouseMode?L"warehousepilot":L"pilot";else if(name==L"CI Pilot 2")file=L"pilot2";else return 3;return 0;}
 static int Connection(unsigned id,DWORD* ci){if(id!=42||!ci||ci[0]!=92)return 3;memset(ci,0,92);ci[0]=92;ci[1]=42;ci[5]=fixtureSent;ci[9]=fixtureFailed;return 0;}
 static void PlayerIP(unsigned id,std::wstring& ip){if(id==42)ip=L"192.0.2.42";}
 extern "C" __declspec(dllexport) void __cdecl BridgeFixtureNetworkCounters(unsigned sent,unsigned failed){fixtureSent=sent;fixtureFailed=failed;}
@@ -68,9 +84,9 @@ static int Beam(WS,WS base){
 }
 static std::wstring System(unsigned){return L"li01";}
 static std::wstring Base(unsigned id){return id==13?L"li06_05_base":L"li01_01_base";}
-static int Cargo(WS,std::list<HookCargo>& items,int& hold){HookCargo c={};c.slot=12;c.count=cargoCount;c.arch=999;c.status=0.75f;c.mounted=true;items.push_back(c);if(ammoCount){HookCargo a={};a.slot=13;a.arch=1002;a.count=ammoCount;a.status=1;items.push_back(a);}hold=50;return 0;}
-static int AddCargo(WS,unsigned arch,int n,bool){if(arch==1002){ammoCount+=n;return 0;}if(arch!=999)return 12;cargoCount+=n;return 0;}
-static int RemoveCargo(WS,unsigned slot,int n){if(slot!=12)return 12;cargoCount-=n;return 0;}
+static int Cargo(WS,std::list<HookCargo>& items,int& hold){HookCargo c={};c.slot=12;c.count=cargoCount;c.arch=999;c.status=0.75f;c.mounted=true;items.push_back(c);if(ammoCount){HookCargo a={};a.slot=13;a.arch=1002;a.count=ammoCount;a.status=1;items.push_back(a);}if(warehouseMode&&warehouseCount>0){HookCargo a={};a.slot=14;a.arch=1005;a.count=warehouseCount;a.status=1;items.push_back(a);}hold=50;return 0;}
+static int AddCargo(WS,unsigned arch,int n,bool){if(warehouseMode&&arch==1005){warehouseCount+=n;return 0;}if(arch==1002){ammoCount+=n;return 0;}if(arch!=999)return 12;cargoCount+=n;return 0;}
+static int RemoveCargo(WS,unsigned slot,int n){if(warehouseMode&&slot==14){if(n<1||n>warehouseCount)return 12;warehouseCount-=n;if(warehouseFail){warehouseFail=false;return 12;}return 0;}if(slot!=12)return 12;cargoCount-=n;return 0;}
 static int Rep(WS,WS,float& out){out=rep;return 0;}
 static int SetRep(WS,WS,float v){rep=v;return 0;}
 static int ResetRep(WS){rep=0;return 0;}
@@ -100,7 +116,7 @@ extern "C" __declspec(dllexport) FARPROC __cdecl BridgeSmokeResolve(unsigned ord
     switch(ordinal) {
       F(86,Valid);F(76,PlayerInfo);F(78,Players);F(62,Cash);F(33,AddCash);
       F(94,Send);F(97,One);F(96,Two);F(77,System);F(46,Cargo);F(32,AddCargo);F(99,RemoveCargo);
-      F(79,Rep);F(107,SetRep);F(105,One);F(87,Kick);F(89,KickReason);F(42,Ban);F(90,One);F(43,Beam);
+      F(79,Rep);F(107,SetRep);F(105,WarehouseSave);F(87,Kick);F(89,KickReason);F(42,Ban);F(90,One);F(43,Beam);
       F(72,Group);F(69,State);F(80,GetReserved);F(108,SetReserved);F(60,Base);F(81,System);
       F(64,ByShip);F(66,ByName);F(44,NPC);F(178,playerCount);F(179,serverLoad);F(174,npcDisabled);
       F(61,BaseHealth);F(50,Send);F(102,ResetRep);F(85,CharMenu);
