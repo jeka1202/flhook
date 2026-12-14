@@ -27,7 +27,7 @@ int main(int argc,char** argv) {
     MineFn mine=nullptr;CollisionFn collision=nullptr,movementUpdate=nullptr;LaunchFn baseEnter=nullptr;
     typedef void (__stdcall *BuyFn)(const void*,unsigned);
     typedef void (__stdcall *AddFn)(unsigned,const void*,int,float,bool,unsigned);
-    BuyFn buy=nullptr;AddFn add=nullptr;
+    BuyFn buy=nullptr,buyAfter=nullptr,sellAfter=nullptr;AddFn add=nullptr;
     struct BuyInfo {unsigned base,reserved,good;int count;};
     typedef bool (__cdecl *DamageFn)(unsigned,unsigned);
     typedef void (__cdecl *TimeFn)(double);
@@ -45,6 +45,8 @@ int main(int argc,char** argv) {
         if((int)h.eCallbackID==4)launch=reinterpret_cast<LaunchFn>(h.pFunc);
         if((int)h.eCallbackID==89)cash=reinterpret_cast<CashFn>(h.pFunc);
         if((int)h.eCallbackID==155)death=reinterpret_cast<DeathFn>(h.pFunc);
+        if((int)h.eCallbackID==67)buyAfter=reinterpret_cast<BuyFn>(h.pFunc);
+        if((int)h.eCallbackID==36)sellAfter=reinterpret_cast<BuyFn>(h.pFunc);
         if((int)h.eCallbackID==66)buy=reinterpret_cast<BuyFn>(h.pFunc);
         if((int)h.eCallbackID==86)add=reinterpret_cast<AddFn>(h.pFunc);
         if((int)h.eCallbackID==88)cashBefore=reinterpret_cast<CashFn>(h.pFunc);
@@ -62,7 +64,7 @@ int main(int argc,char** argv) {
         return std::string(std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>());
     };
     std::string report=readText("console-output.txt");
-    if(report.find("FLHook.NET v0.4.2 | Generation 1")==std::string::npos||
+    if(report.find("FLHook.NET v0.5.0 | Generation 1")==std::string::npos||
        report.find("Chat cmds  Timers  Status")==std::string::npos||
        report.find("GetRep")==std::string::npos||
        report.find("HelpExpanded")==std::string::npos||
@@ -232,6 +234,33 @@ int main(int argc,char** argv) {
     if(!user(42,L"/pingtarget"))return 82;
     location(12,77);
     puts("PASS: JSONBuddy ping, loss and movement lag, JSON export without IP, local-only getstats");
+    // Exercise actual new candidates with their original configuration syntax.
+    if(!buyAfter||!sellAfter)return 83;
+    BuyInfo watched={12,0,558,1},noBuy={12,0,559,1};
+    buy(&watched,42);if(*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL)return 84;
+    unsigned sell[3]={0,558,1};sellAfter(sell,42);
+    buy(&watched,42);if(*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 85;
+    buyAfter(&watched,42);
+    buy(&watched,42);if(*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL)return 86;
+    buy(&noBuy,42);if(*p->ePluginReturnCode!=SKIPPLUGINS_NOFUNCTIONCALL)return 87;
+    auto drones=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeDronePassed"));
+    auto preset=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgePresetPassed"));
+    if(!drones||!preset||!user(42,L"/dronetypes")||!drones())return 88;
+    if(!user(42,L"/setmsg 1 fixture message")||!user(42,L"/showmsgs")||!preset())return 89;
+    if(control(reinterpret_cast<void*>(2),L"fleetlist"))return 90;
+    if(!control(reinterpret_cast<void*>(1),L"fleetlist")||!control(reinterpret_cast<void*>(1),L"csrecipe")||
+       !control(reinterpret_cast<void*>(1),L"csevents"))return 91;
+    std::string stockReport=readText("console-output.txt");
+    if(stockReport.find("|fixture_fleet")==std::string::npos||stockReport.find("fixture_recipe")==std::string::npos||
+       stockReport.find("fixture_event")==std::string::npos)return 92;
+    auto activated=reinterpret_cast<CheckFn>(GetProcAddress(engine,"BridgeFixtureActivated"));
+    if(!activated)return 93;
+    location(0,77);
+    if(!user(42,L"/cloak"))return 94;
+    Sleep(350);update();if(!activated())return 95;
+    if(!user(42,L"/cloak")||activated())return 96;
+    location(12,77);
+    puts("PASS: candidate watched-market buyback, NoBuy, drone catalog, player presets, fleet/recipe/event queries, cloak activation");
     if(!user(42,L"/rep")||!user(42,L"/rep*")||!user(42,L"/helpmenu fixture")||
        !user(42,L"/rules")||!user(42,L"/start")||!user(42,L"/freelancer")||!user(42,L"/refresh"))return 27;
     auto stock=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeSmokeStockPassed"));
