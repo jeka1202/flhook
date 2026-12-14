@@ -166,7 +166,54 @@ static void* previousDealer=nullptr;
 static ULONGLONG lastDealerTick=0,nextSend=0;
 static bool uncertain=false;
 static int lastReportedMax=-1;
-static bool transferMode=false,transferKeyDown=false,transferPainting=false;
+static bool transferMode=false,transferPainting=false;
+// Called only on the UI thread. A queued WM_KEYDOWN survives a quick tap
+// between game updates; the held-state edge remains a DirectInput fallback.
+struct TransferInputEdge {
+    bool held=false, queued=false, accepted=false;
+    ULONGLONG queuedAt=0,lastAccepted=0;
+    void Note(ULONGLONG now){queued=true;queuedAt=now;}
+    void Reset(){*this=TransferInputEdge();}
+    bool Poll(bool foreground,bool down,ULONGLONG now){
+        if(!foreground){queued=false;held=down;return false;}
+        bool edge=down&&!held;
+        bool message=queued&&now>=queuedAt&&now-queuedAt<=400;
+        held=down;queued=false;
+        if((!edge&&!message)||(accepted&&now-lastAccepted<220))return false;
+        lastAccepted=now;accepted=true;return true;
+    }
+};
+static TransferInputEdge transferInput;
+static HHOOK transferKeyHook=nullptr;
+static DWORD transferKeyThread=0;
+static bool transferKeyArmed=false;
+static bool OwnForeground(){
+    DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+    return pid==GetCurrentProcessId();
+}
+static LRESULT CALLBACK TransferGetMessage(int code,WPARAM removal,LPARAM argument){
+    if(code==HC_ACTION&&removal==PM_REMOVE&&argument&&transferKeyArmed){
+        const MSG* m=reinterpret_cast<const MSG*>(argument);
+        const ULONG_PTR flags=(ULONG_PTR)m->lParam;
+        if((m->message==WM_KEYDOWN||m->message==WM_SYSKEYDOWN)&&m->wParam==VK_F8&&
+           (flags&(1ul<<30))==0&&OwnForeground())transferInput.Note(GetTickCount64());
+    }
+    return CallNextHookEx(nullptr,code,removal,argument);
+}
+static void RemoveTransferKeyHook(){
+    transferKeyArmed=false;
+    if(transferKeyHook)UnhookWindowsHookEx(transferKeyHook);
+    transferKeyHook=nullptr;transferKeyThread=0;transferInput.Reset();
+}
+static void AttachTransferKeyHook(){
+    DWORD thread=GetCurrentThreadId();
+    if(transferKeyThread==thread)return;
+    if(transferKeyThread!=0)RemoveTransferKeyHook();
+    transferKeyThread=thread;
+    transferKeyHook=SetWindowsHookExW(WH_GETMESSAGE,&TransferGetMessage,nullptr,thread);
+    Log(transferKeyHook?"Transfer input: game-thread F8 messages enabled.":
+                        "Transfer input: no game-thread hook; held F8 fallback only.");
+}
 static void* transferRoot=nullptr;
 static unsigned transferArch=0,transferScroll=0,transferAmount=1;
 static unsigned transferVisible[5]={};
@@ -410,6 +457,7 @@ static void BeforeStock(void* self){
     updatingDealer=nullptr;
     if(!Root(self))return;
     if((Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1){
+        if(transferRoot==self){transferKeyArmed=false;transferInput.Reset();}
         if(transferMode&&transferRoot==self){
             if(Read<unsigned>(self,0x978)==1)RestoreTransferAppearance(self);
             transferMode=false;transferArch=0;transferMaximum=0;
@@ -603,16 +651,18 @@ static void RestoreTransferAppearance(void* self){
     WriteUi<unsigned>(self,0x3c8,0xffffffffu);
 }
 static void UpdateTransferMode(void* self){
-    // Only the foreground Freelancer window may toggle. F8 is a temporary
-    // entry point for this build; the layout has no additional buttons.
-    DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
-    bool down=pid==GetCurrentProcessId()&&(GetAsyncKeyState(VK_F8)&0x8000)!=0;
-    bool edge=down&&!transferKeyDown;transferKeyDown=down;
+    AttachTransferKeyHook();
+    bool foreground=OwnForeground();
     if(transferRoot!=self){
         transferMode=false;transferRoot=self;transferArch=0;transferScroll=0;
-        transferAmount=1;transferMaximum=0;
+        transferAmount=1;transferMaximum=0;transferInput.Reset();
     }
-    if(!edge||(busyRequest&&actionRequest))return;
+    transferKeyArmed=true;
+    bool down=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
+    if(!transferInput.Poll(foreground,down,GetTickCount64()))return;
+    if(busyRequest&&actionRequest){
+        Log("Transfer input: F8 ignored while transaction confirmation is pending.");return;
+    }
     if(busyRequest){CloseRequest();if(pageRequest)RetryView();pageRequest=false;}
     DropOffer();transferMode=!transferMode;transferArch=0;transferScroll=0;
     transferAmount=1;transferMaximum=0;
@@ -792,6 +842,7 @@ static bool TransferEvent(void* self,int op,unsigned sender,unsigned value,int* 
     if(op==0x1a||op==0x26){
         if(sender&&sender==(unsigned)Read<void*>(self,0x4d8)){
             // Restore stock labels and disarm transfer before the original close.
+            transferKeyArmed=false;transferInput.Reset();
             transferMode=false;transferArch=0;transferMaximum=0;
             if(busyRequest&&!actionRequest){CloseRequest();if(pageRequest)RetryView();pageRequest=false;}
             DropOffer();RestoreTransferAppearance(self);
@@ -824,7 +875,23 @@ int __fastcall WarehouseDealerEvent(void* self,void*,int op,unsigned sender,unsi
     __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Transfer event fault; original transaction suppressed.");return 1;}
     return reinterpret_cast<Perform>(0x4822a0)(self,op,sender,value);
 }
+static bool TestTransferInput(){
+    TransferInputEdge input;
+    input.Note(100);
+    if(!input.Poll(true,false,115))return false; // Press and release between ticks.
+    if(input.Poll(true,true,130))return false;   // Same press from both sources.
+    if(input.Poll(true,true,500))return false;   // No repeats while held.
+    if(input.Poll(true,false,510))return false;
+    if(!input.Poll(true,true,540))return false;  // Held-key fallback.
+    input.Note(800);
+    if(input.Poll(false,false,805)||input.Poll(true,false,815))return false;
+    input.Note(900);
+    if(input.Poll(true,false,1400))return false; // No deferred toggle after stall.
+    input.Note(1500);
+    return input.Poll(true,false,1510)&&!input.Poll(true,false,1520);
+}
 static int PairTest(){
+    if(!TestTransferInput())return 0;
     const std::wstring id=L"0123456789abcdef0123456789abcdef",p=L"WH2|"+id+L"|";
     StockKey k;k.dealer=reinterpret_cast<void*>(1);k.good=101;k.arch=1007;k.baseId=12;k.cash=2684;k.price=66;
     requested=k;request=id;busyRequest=true;actionRequest=false;DropOffer();
