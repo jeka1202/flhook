@@ -8,12 +8,11 @@ public sealed class HookExtension : Plugin {
         catch(Exception e){Log("HookExt import skipped for client "+p.Id+": "+e.Message);}
     }
     public override void OnEvent(GameEvent e){
+        if(e.Type==EventType.Connect||e.Type==EventType.Disconnect||e.Type==EventType.CharacterDestroyed||e.Type==EventType.CharacterSelect)HookExt.ClearClient(e.ClientId);
         if(!enabled)return;
         if(e.Type==EventType.Tick&&!initialized){
             initialized=true;foreach(var p in Server.Players)Import(Server.GetPlayer(p.Id));
         }else if(e.Type==EventType.CharacterSelect)Import(e.Player);
-        else if(e.Type==EventType.Connect||e.Type==EventType.Disconnect||e.Type==EventType.CharacterDestroyed)
-            HookExt.ClearClient(e.ClientId);
     }
     public override void OnLoad(){
         foreach(var e in GameFiles.ReadIni(GameFiles.PluginConfig("hookext.cfg")))
