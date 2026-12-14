@@ -142,6 +142,11 @@ echo max_transfer = 100000
 echo ui_enabled = yes
 echo purchase_to_warehouse = yes
 echo direct_buy = yes
+echo direct_sell = yes
+echo sell_factor = 1, 0.5
+echo sell_factor = 2, 0.5
+echo sell_factor = 3, 0.5
+echo sell_factor = 4, 0.5
 ) > "%SMOKE%\flhook_plugins\warehouse.cfg"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%CD%\StockFixture.ps1" -Root "%SMOKE%" || exit /b 1
 copy /Y ApiSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ApiSmokePlugin.cs" >nul || exit /b 1

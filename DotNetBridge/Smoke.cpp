@@ -409,6 +409,43 @@ int main(int argc,char** argv) {
         Sleep(110);clearFrames();
         if(!user(42,(L"/whui2 "+request+L" select cargo 1005").c_str())||std::wstring(frames()).find(L"|ROW|0|1005|10|0|")==std::wstring::npos)return 152;
         puts("PASS: exact selection from native merchant, warehouse and ship lists; unknown goods rejected");
+        // Sell one unit from each category using the LEFT ticket of a paired
+        // trade page. The unused RIGHT ticket must also become invalid.
+        for(int cat=0;cat<5;cat++){
+            unsigned arch=1005+cat;
+            Sleep(110);clearFrames();
+            std::wstring pair=L"/whui2 "+request+L" pair trade "+std::to_wstring(cat)+L" 1 1";
+            if(!user(42,pair.c_str()))return 153;
+            std::wstring reply=frames();
+            auto first=reply.find(L"|BEGIN|sell|");
+            auto second=reply.find(L"|BEGIN|shop|");
+            if(reply.find(L"|PAIR|trade|")==std::wstring::npos||first==std::wstring::npos||second==std::wstring::npos||second<=first||
+                reply.find(L"|PAIR_END")==std::wstring::npos)return 154;
+            auto getTicket=[](const std::wstring& data,size_t pos){
+                pos+=7;for(int j=0;j<4;j++){pos=data.find(L'|',pos);if(pos==std::wstring::npos)return std::wstring();++pos;}
+                return data.substr(pos,data.find(L'|',pos)-pos);
+            };
+            auto sell=getTicket(reply,first),buyToken=getTicket(reply,second);
+            if(sell.size()!=32||buyToken.size()!=32||sell==buyToken)return 155;
+            auto act=L"/whui2 "+request+L" act "+sell+L" "+std::to_wstring(arch)+L" 1";
+            int old=cashCount(),delta=cat==0?25:12;
+            Sleep(110);clearFrames();
+            if(!user(42,act.c_str())||std::wstring(frames()).find(L"|OK|")==std::wstring::npos||cashCount()!=old+delta||whCount()!=10)return 156;
+            Sleep(110);clearFrames();
+            if(!user(42,act.c_str())||std::wstring(frames()).find(L"|ERROR|")==std::wstring::npos||cashCount()!=old+delta)return 157;
+            auto stale=L"/whui2 "+request+L" act "+buyToken+L" "+std::to_wstring(arch)+L" 1";
+            Sleep(110);clearFrames();
+            if(!user(42,stale.c_str())||std::wstring(frames()).find(L"|ERROR|")==std::wstring::npos||cashCount()!=old+delta)return 158;
+        }
+        Sleep(110);clearFrames();
+        if(!user(42,(L"/whui2 "+request+L" pair inventory 0 1 1").c_str()))return 159;
+        {
+            std::wstring reply=frames();
+            if(reply.find(L"|PAIR|inventory|")==std::wstring::npos||reply.find(L"|BEGIN|cargo|")==std::wstring::npos||
+               reply.find(L"|BEGIN|local|")==std::wstring::npos||reply.find(L"|ROW|0|1005|506|0|")==std::wstring::npos||
+               reply.find(L"|PAIR_END")==std::wstring::npos)return 160;
+        }
+        puts("PASS: paired trade/inventory pages, five sale categories, stock-only sales, exact cash, replay and sibling-ticket rejection");
         whHold(50);
         puts("PASS: WH2 five categories, purchase 500 units with zero hold, no cargo grant, exact persisted debit, one-use tickets");
         whFail();

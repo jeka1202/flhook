@@ -96,6 +96,11 @@ namespace FLHook.NET {
         public uint BaseId,SystemId,ArchetypeId;
         public int Count,Category,BeforeCash,AfterCash;
     }
+    public sealed class WarehouseSale {
+        public string Owner,Character,BaseName,Nickname;
+        public uint BaseId,SystemId,ArchetypeId;
+        public int Count,Category,BeforeCash,AfterCash;
+    }
     // Stock belongs to the server account, not the reusable client ID or character name.
     // Every unresolved engine transfer holds an account-wide lock in the persistent database.
     public sealed class WarehouseStore {
@@ -124,6 +129,8 @@ namespace FLHook.NET {
                         db.Run("ALTER TABLE warehouse_transfer ADD COLUMN category INTEGER NOT NULL DEFAULT 0 CHECK(category BETWEEN 0 AND 4)");
                     db.Run("CREATE TABLE IF NOT EXISTS warehouse_purchase(id TEXT PRIMARY KEY,owner TEXT NOT NULL,character TEXT NOT NULL,base_id INTEGER NOT NULL,system_id INTEGER NOT NULL,arch_id INTEGER NOT NULL,base_name TEXT NOT NULL,nickname TEXT NOT NULL,quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 100000),category INTEGER NOT NULL CHECK(category BETWEEN 0 AND 4),before_cash INTEGER NOT NULL,after_cash INTEGER NOT NULL CHECK(after_cash>=0 AND after_cash<before_cash),created TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('prepared','committed')),finished TEXT)");
                     db.Run("CREATE UNIQUE INDEX IF NOT EXISTS warehouse_one_pending_purchase ON warehouse_purchase(owner) WHERE state='prepared'");
+                    db.Run("CREATE TABLE IF NOT EXISTS warehouse_sale(id TEXT PRIMARY KEY,owner TEXT NOT NULL,character TEXT NOT NULL,base_id INTEGER NOT NULL,system_id INTEGER NOT NULL,arch_id INTEGER NOT NULL,base_name TEXT NOT NULL,nickname TEXT NOT NULL,quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 100000),category INTEGER NOT NULL CHECK(category BETWEEN 0 AND 4),before_cash INTEGER NOT NULL CHECK(before_cash>=0),after_cash INTEGER NOT NULL CHECK(after_cash>before_cash AND after_cash<=2147483647),created TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('prepared','committed')),finished TEXT)");
+                    db.Run("CREATE UNIQUE INDEX IF NOT EXISTS warehouse_one_pending_sale ON warehouse_sale(owner) WHERE state='prepared'");
                     db.Run("CREATE INDEX IF NOT EXISTS warehouse_category ON warehouse_stock(owner,base_id,category,nickname)");
                     return 0;
                 });
@@ -194,13 +201,41 @@ namespace FLHook.NET {
         }
 
         private static bool Locked(EconomyDb db,string owner){
-            return db.Run("SELECT id FROM warehouse_transfer WHERE owner=? AND state='prepared' UNION ALL SELECT id FROM warehouse_purchase WHERE owner=? AND state='prepared' LIMIT 1",owner,owner).Count!=0;
+            return db.Run("SELECT id FROM warehouse_transfer WHERE owner=? AND state='prepared' UNION ALL SELECT id FROM warehouse_purchase WHERE owner=? AND state='prepared' UNION ALL SELECT id FROM warehouse_sale WHERE owner=? AND state='prepared' LIMIT 1",owner,owner,owner).Count!=0;
         }
         public bool HasPending(string owner){using(var db=new EconomyDb(file))return Locked(db,owner);}
         public string[] PendingPurchases(string owner){
             using(var db=new EconomyDb(file)){
                 return db.Run("SELECT id,character,base_name,nickname,quantity,before_cash,after_cash,created FROM warehouse_purchase WHERE state='prepared' AND (?='' OR owner=?) ORDER BY created LIMIT 100",owner,owner).ConvertAll(r=>String.Join(" | ",r)).ToArray();
             }
+        }
+        // Reserve stock durably BEFORE crediting the game character. A crash leaves
+        // a prepared sale and account-wide lock; never replay an uncertain payment.
+        public string PrepareSale(WarehouseSale x){
+            if(x==null||String.IsNullOrEmpty(x.Owner)||String.IsNullOrEmpty(x.Character)||x.BaseId==0||x.ArchetypeId==0||
+               x.Count<1||x.Count>MaxTransfer||x.Category<0||x.Category>4||x.BeforeCash<0||x.AfterCash<=x.BeforeCash)
+                throw new ArgumentException("Invalid warehouse sale");
+            using(var db=new EconomyDb(file))return db.Transaction<string>(()=>{
+                if(Locked(db,x.Owner))throw new InvalidOperationException("Unresolved warehouse operation");
+                CheckCategory(db,x.Owner,x.BaseId,x.ArchetypeId,x.Category);
+                if(Balance(db,x.Owner,x.BaseId,x.ArchetypeId)<x.Count)throw new InvalidOperationException("Not enough warehouse stock");
+                string id=Guid.NewGuid().ToString("N");
+                db.Run("INSERT INTO warehouse_sale(id,owner,character,base_id,system_id,arch_id,base_name,nickname,quantity,category,before_cash,after_cash,created,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'prepared')",
+                    id,x.Owner,x.Character,x.BaseId,x.SystemId,x.ArchetypeId,x.BaseName,x.Nickname,x.Count,x.Category,x.BeforeCash,x.AfterCash,DateTime.UtcNow.ToString("O",CultureInfo.InvariantCulture));
+                db.Run("UPDATE warehouse_stock SET quantity=quantity-? WHERE owner=? AND base_id=? AND arch_id=?",x.Count,x.Owner,x.BaseId,x.ArchetypeId);
+                return id;
+            });
+        }
+        public void CompleteSale(string owner,string id){
+            using(var db=new EconomyDb(file))db.Transaction<int>(()=>{
+                if(db.Run("SELECT id FROM warehouse_sale WHERE id=? AND owner=? AND state='prepared'",id,owner).Count!=1)
+                    throw new InvalidOperationException("No prepared sale");
+                db.Run("UPDATE warehouse_sale SET state='committed',finished=? WHERE id=? AND owner=? AND state='prepared'",DateTime.UtcNow.ToString("O",CultureInfo.InvariantCulture),id,owner);
+                return 0;
+            });
+        }
+        public string[] PendingSales(string owner){
+            using(var db=new EconomyDb(file))return db.Run("SELECT id,character,base_name,nickname,quantity,before_cash,after_cash,created FROM warehouse_sale WHERE state='prepared' AND (?='' OR owner=?) ORDER BY created LIMIT 100",owner,owner).ConvertAll(r=>String.Join(" | ",r)).ToArray();
         }
         private static void CheckCategory(EconomyDb db,string owner,uint b,uint arch,int category){
             var rows=db.Run("SELECT category FROM warehouse_stock WHERE owner=? AND base_id=? AND arch_id=?",owner,b,arch);
