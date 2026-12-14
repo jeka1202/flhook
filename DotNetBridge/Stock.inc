@@ -26,6 +26,14 @@ extern "C" int __stdcall FLBridge_StockAccount(int op,const wchar_t* character,w
             return !id.empty()&&CopyStockText(id,output,capacity)?0:-4;
         }
         if(op==2){*number=Hook<unsigned(__cdecl*)(void*)>(65)(account);return 0;}
+        if(op==4){
+            if(!engineVerified)return -2; // HkGetCharFileName uses the same pinned server RVA.
+            std::wstring file;
+            int code=Hook<int(__cdecl*)(WS,std::wstring&)>(63)(name,file);
+            if(code)return code;
+            if(file.empty()||file.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=std::wstring::npos)return -3;
+            return CopyStockText(file,output,capacity)?0:-4;
+        }
         if(op==3){
             if(!engineVerified)return -2; // HkGetAccountDirName depends on a fixed server.dll RVA.
             std::wstring dir;
