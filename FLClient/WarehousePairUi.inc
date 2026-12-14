@@ -257,7 +257,7 @@ static void ProcessStock(){
     }
 }
 static void ScheduleStock(){
-    if(!wanted.Valid()||busyRequest||uncertain||GetTickCount64()<nextSend)return;
+    if(!wanted.Valid()||wanted.cash<wanted.price||busyRequest||uncertain||GetTickCount64()<nextSend)return;
     if(QuotedLimit(offer,wanted,GetTickCount64())>0)return;
     DropOffer();requested=wanted;nextSend=GetTickCount64()+250;
     if(Begin(L"select shop "+std::to_wstring(requested.arch),false))LogKey("Stock quote requested",requested,0);
@@ -312,6 +312,8 @@ void __fastcall StockBuyHook(void* self,void*,unsigned n){
     if(!handled)reinterpret_cast<NativeBuy>(0x47eab0)(self,n);
 }
 static void BeforeStock(void* self){
+    updatingDealer=nullptr;
+    if(!Root(self)||(Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1)return;
     ProcessStock();
     ULONGLONG now=GetTickCount64();
     if(previousDealer!=self||now-lastDealerTick>2000){
@@ -332,7 +334,7 @@ void __fastcall DealerUpdate(void* self,void*){
         __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock update pre-hook exception.");}
     }
     reinterpret_cast<Method>(dealerUpdate)(self);
-    if(!fault){
+    if(!fault&&updatingDealer==self){
         __try{AfterStock();}
         __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock update post-hook exception.");}
     }else updatingDealer=nullptr;
