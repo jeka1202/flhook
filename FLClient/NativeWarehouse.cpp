@@ -1,4 +1,4 @@
-// FLClient.NET v0.3.1 native pane mapping and transport audit.
+// Stock UI restoration: native control trace, no custom UI or transaction hooks.
 // All addresses and signatures independently checked against the supplied PE32.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -97,16 +97,12 @@ bool Init(){
     }
     const unsigned char invSig[]={0x83,0xec,0x08,0x57,0x8b,0xf9,0x8b,0x4f,0x0c,0x85,0xc9,0x74,0x1f,0x56,0x8b,0xff};
     if(!Match(inventoryUpdate,invSig,sizeof(invSig))||*reinterpret_cast<uintptr_t*>(inventoryTable+0x2c)!=inventoryUpdate){Log("Unsupported inventory update slot.");return false;}
-    const unsigned char receiveSig[]={0x8b,0x44,0x24,0x0c,0x8b,0x4c,0x24,0x10,0x8b,0x54,0x24,0x08,0x50,0x51,0x52};
-    if(!Match(0x5a6250,receiveSig,sizeof(receiveSig))||*reinterpret_cast<uintptr_t*>(0x5e6668)!=0x5a6250){Log("Unsupported chat receive slot.");return false;}
-    receivePatched=ReplaceSlot(0x5e6668,0x5a6250,reinterpret_cast<uintptr_t>(&ReceiveChat));
-    if(!receivePatched)return false;
-    inventoryPatched=ReplaceSlot(inventoryTable+0x2c,inventoryUpdate,reinterpret_cast<uintptr_t>(&InventoryUpdate));
-    if(inventoryPatched)updatePatched=ReplaceSlot(dealerTable+0x2c,dealerUpdate,reinterpret_cast<uintptr_t>(&DealerUpdate));
-    if(!inventoryPatched||!updatePatched){Restore();Log("UI vtable installation rejected.");return false;}
+    // Stock mode deliberately does not intercept network messages or inventory.
+    updatePatched=ReplaceSlot(dealerTable+0x2c,dealerUpdate,reinterpret_cast<uintptr_t>(&DealerUpdate));
+    if(!updatePatched){Restore();Log("Dealer trace slot installation rejected.");return false;}
     buttonPatched=ReplaceSlot(buttonTable+0xb4,buttonExecute,reinterpret_cast<uintptr_t>(&ButtonExecute));
     if(!buttonPatched){Restore();return false;}
-    Log("FLClient Warehouse paired native UI ready.");return true;
+    Log("FLClient stock UI restoration ready. Native purchase limit unchanged.");return true;
 }
 }
 extern "C" __declspec(dllexport) LONG __cdecl FLClientWarehouseStatus(){return status;}
