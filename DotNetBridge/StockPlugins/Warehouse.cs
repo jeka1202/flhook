@@ -13,7 +13,7 @@ using FLHook.NET;
 
 public sealed class Warehouse : Plugin {
     private WarehouseStore store;
-    private bool enabled,uiEnabled;
+    private bool enabled,uiEnabled,autoStorePurchases;
     private int maximum=100000;
     private readonly HashSet<string> excluded=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> busy=new HashSet<string>(StringComparer.Ordinal);
@@ -26,12 +26,13 @@ public sealed class Warehouse : Plugin {
                 string value=IndustryData.Clean(e.Value);
                 if(StockPorts.Key(e,"enabled"))enabled=IndustryData.Yes(value);
                 else if(StockPorts.Key(e,"ui_enabled"))uiEnabled=IndustryData.Yes(value);
+                else if(StockPorts.Key(e,"purchase_to_warehouse"))autoStorePurchases=IndustryData.Yes(value);
                 else if(StockPorts.Key(e,"max_transfer"))maximum=IndustryData.Int(value,1,WarehouseStore.MaxTransfer);
                 else if(StockPorts.Key(e,"deny_base"))excluded.Add(value);
             }
             if(!enabled){Log("Warehouse.NET 0.1 disabled; see warehouse.cfg");return;}
             store=new WarehouseStore();
-            Log("Warehouse.NET 0.1: SQLite ledger ready; account ownership; commodity transfers");
+            Log("Warehouse.NET 0.2: SQLite ledger ready; automatic verified commodity purchase storage="+autoStorePurchases);
         }catch(Exception e){store=null;Log("Warehouse startup failed: "+e);}
     }
     private static string Number(long value){return value.ToString(CultureInfo.InvariantCulture);}
@@ -153,6 +154,7 @@ public sealed class Warehouse : Plugin {
     }
     private void Transfer(Player p,string owner,string token,string countToken,bool deposit,Action<string> reply=null){
         if(reply==null)reply=message=>p.Reply(message);
+        AbandonPurchase(p.Id,"other warehouse transfer");
         if(store.Pending(owner).Length!=0){reply("ERR Unresolved warehouse transfer. Contact administrator.");return;}
         if(!Industry.Available){reply("ERR common.dll ABI not approved; cargo transfer disabled.");return;}
         string baseName,label;uint system;
@@ -316,7 +318,114 @@ public sealed class Warehouse : Plugin {
             try{Frame(p,req,"ERROR",Enc(e is GameApiException?"Game operation unavailable":e.Message.Length>200?"Operation failed; see server log":e.Message));}catch{}
         }
     }
+
+    // Observe completed vanilla trades, never make a purchase merely from a
+    // client request. The original engine decides the purchase and debits cash.
+    // Exact balance + cargo deltas and matching callbacks are required before
+    // the existing durable warehouse transfer is used.
+    private sealed class Purchase {
+        public string Owner,Character;
+        public uint Base,System,Arch,Good;
+        public int Count,Before,Cash,Added,Debit;
+        public bool BuyAfter,CashAfter;
+        public long Expires;
+        public readonly HashSet<int> Prices=new HashSet<int>();
+    }
+    private readonly Dictionary<uint,Purchase> purchases=new Dictionary<uint,Purchase>();
+    private void AbandonPurchase(uint client,string reason){
+        Purchase t;
+        if(purchases.TryGetValue(client,out t)){
+            purchases.Remove(client);
+            Log("Auto-store skipped client="+client+" good="+t.Good+" count="+t.Count+" reason="+reason);
+        }
+    }
+    private void BeginPurchase(GameEvent e){
+        AbandonPurchase(e.ClientId,"overlapping purchase");
+        if(!Industry.Available||e.SignedB<=0||e.SignedB>maximum)return;
+        var p=e.Player;
+        uint requestedBase;
+        if(!UInt32.TryParse(e.Text,NumberStyles.None,CultureInfo.InvariantCulture,out requestedBase))return;
+        try{
+            if(!Market.IsCommodity(e.A)||Archetypes.FromGood(e.A)!=e.A)return;
+            string name;uint system;
+            uint b=Docked(p,out name,out system);
+            if(b!=requestedBase)return;
+            string owner=WarehouseStore.OwnerKey(p);
+            if(store.Pending(owner).Length!=0)return;
+            int cash=p.Cash,before=Count(p.Cargo,e.A);
+            float price=Market.Price(b,e.A);
+            if(Single.IsNaN(price)||Single.IsInfinity(price)||price<=0||cash<=0)return;
+            double total=(double)price*e.SignedB;
+            if(total>Int32.MaxValue||before>Int32.MaxValue-e.SignedB)return;
+            var t=new Purchase{Owner=owner,Character=p.Name,Base=b,System=system,Good=e.A,Arch=e.A,
+                Count=e.SignedB,Before=before,Cash=cash,Expires=uiClock.ElapsedMilliseconds+3000};
+            // Explicit discrete rounding alternatives. No arbitrary tolerance.
+            foreach(double cost in new[]{Math.Floor(total),Math.Ceiling(total),Math.Floor(price)*e.SignedB,Math.Round(price,MidpointRounding.AwayFromZero)*e.SignedB})
+                if(cost>=1&&cost<=cash)t.Prices.Add((int)cost);
+            if(t.Prices.Count==0)return;
+            purchases[p.Id]=t;
+            Log("Auto-store begin client="+p.Id+" base="+b+" good="+e.A+" count="+t.Count+" cargo="+before+" cash="+cash+" price="+price.ToString("R",CultureInfo.InvariantCulture));
+        }catch(Exception ex){Log("Auto-store begin unavailable: "+ex.Message);}
+    }
+    private void TrackPurchase(GameEvent e){
+        if(e.Type==EventType.BuyBegin){BeginPurchase(e);return;}
+        Purchase t;
+        if(!purchases.TryGetValue(e.ClientId,out t))return;
+        switch(e.Type){
+            case EventType.Buy:
+                if(t.BuyAfter||e.A!=t.Good||e.SignedB!=t.Count){AbandonPurchase(e.ClientId,"different or duplicate GFGoodBuy_AFTER");return;}
+                t.BuyAfter=true;break;
+            case EventType.ItemAdded:
+                if(e.A!=t.Arch||e.SignedB<=0||e.SignedB>t.Count-t.Added){AbandonPurchase(e.ClientId,"unexpected ReqAddItem_AFTER");return;}
+                t.Added+=e.SignedB;break;
+            case EventType.CashChange:
+            case EventType.CashSet:
+                long debit=e.Type==EventType.CashChange?-(long)e.SignedA:(long)t.Cash-e.SignedA;
+                if(t.CashAfter||debit<=0||debit>Int32.MaxValue||!t.Prices.Contains((int)debit)){
+                    AbandonPurchase(e.ClientId,"unexpected cash callback amount "+debit);return;
+                }
+                t.CashAfter=true;t.Debit=(int)debit;break;
+            case EventType.Sell: case EventType.ItemRemoved: case EventType.TradeAccept: case EventType.Jettison:
+            case EventType.Connect: case EventType.Disconnect: case EventType.Login: case EventType.CharacterSelect:
+            case EventType.CharacterDestroyed: case EventType.BaseEnter: case EventType.BaseExit:
+            case EventType.PlayerLaunch: case EventType.SystemSwitchOut: case EventType.Death:
+                AbandonPurchase(e.ClientId,"intervening "+e.Type);break;
+        }
+    }
+    private void SettlePurchases(){
+        long now=uiClock.ElapsedMilliseconds;
+        foreach(var pair in new List<KeyValuePair<uint,Purchase>>(purchases)){
+            var t=pair.Value;uint client=pair.Key;
+            if(now>t.Expires){AbandonPurchase(client,"purchase callbacks not fully confirmed");continue;}
+            if(!t.BuyAfter||!t.CashAfter||t.Added!=t.Count)continue;
+            // Remove before mutation, so reentrant/duplicate events cannot repeat.
+            purchases.Remove(client);
+            Player p=null;
+            try{
+                p=Server.GetPlayer(client);
+                string name;uint sys;
+                if(Docked(p,out name,out sys)!=t.Base||sys!=t.System||p.Name!=t.Character||
+                   WarehouseStore.OwnerKey(p)!=t.Owner||p.Cash!=t.Cash-t.Debit||Count(p.Cargo,t.Arch)!=t.Before+t.Count){
+                    Log("Auto-store skipped client="+client+" final cargo, cash or identity mismatch");continue;
+                }
+                LoadCatalog();
+                uiTickets.Remove(client);
+                Transfer(p,t.Owner,Number(t.Arch),Number(t.Count),true,msg=>{
+                    Log("Auto-store client="+client+" paid="+t.Debit+" "+msg);
+                    p.SendMessage("Warehouse: "+msg);
+                });
+            }catch(Exception ex){
+                Log("Auto-store client="+client+" failed: "+ex.Message);
+                try{if(p!=null)p.SendMessage("Warehouse: automatic storage unavailable; check cargo and pending transfers.");}catch(GameApiException){}
+            }
+        }
+    }
+
     public override void OnEvent(GameEvent e){
+        if(autoStorePurchases&&enabled&&store!=null){
+            if(e.Type==EventType.Tick)SettlePurchases();
+            else if(e.ClientId!=0)TrackPurchase(e);
+        }
         if(e.Type==EventType.Connect||e.Type==EventType.Disconnect||e.Type==EventType.CharacterSelect||
            e.Type==EventType.CharacterDestroyed||e.Type==EventType.BaseEnter||e.Type==EventType.BaseExit||e.Type==EventType.PlayerLaunch||
            e.Type==EventType.SystemSwitchOut||e.Type==EventType.Death){
