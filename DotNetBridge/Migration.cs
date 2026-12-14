@@ -60,6 +60,10 @@ namespace FLHook.NET {
             }
         }
     }
+    public static class StockEngine {
+        public static bool EquipmentActivationAvailable {get{return Native.One(Op.EquipAvailable).A!=0;}}
+        public static void ActivateEquipment(Player player,uint slot,bool active){Native.One(Op.EquipActivate,player.Id,value:active?1:0,item:slot);}
+    }
     public sealed class StockGood {
         public uint Id {get;internal set;}
         public string Nickname {get;internal set;}
