@@ -203,7 +203,7 @@ namespace FLHook.NET {
         internal static Action<Action> PostSink;
         internal static Func<uint,uint,uint,int,bool> PurchasePolicy;
         internal static Func<string,string,string,string> AdminSink;
-        public static bool TempBan(Player player,int minutes){if(minutes<1||minutes>525600)throw new ArgumentOutOfRangeException("minutes");return AdminSink!=null&&AdminSink("tempban",player.Name,minutes.ToString(System.Globalization.CultureInfo.InvariantCulture))=="OK";}
+        public static bool TempBan(Player player,int minutes){if(minutes<1||minutes>525600)throw new ArgumentOutOfRangeException("minutes");return AdminSink!=null&&AdminSink("tempbanextend",player.Name,minutes.ToString(System.Globalization.CultureInfo.InvariantCulture))=="OK";}
         public static bool PurchaseAllowed(Player p,uint baseId,uint goodId,int count){return PurchasePolicy!=null&&!PurchasePolicy(p.Id,baseId,goodId,count);}
         public static Player GetPlayer(uint id){if(id<1||id>249)throw new ArgumentOutOfRangeException("id");return new Player(id);}
         public static Player FindPlayer(string name) {
