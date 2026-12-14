@@ -1,16 +1,44 @@
-# FLClient.NET Warehouse UI v0.3
+# Native warehouse panes — development audit v0.3.1
 
-Experimental native UI for the exact Discovery client provided by the user. No FLUF dependency, no external overlay, no original EXE files included. This uses the already live-tested NN_Dealer creation/click ABI plus the newly verified static chat receive slot and RemoteServer IChatServer ABI. CI verifies build and protocol parser, not live game rendering or networking. Win7 is targeted, actual Win7 remains untested.
+This branch removes the v0.3 lower overlay completely. The client audit hooks
+the two original windows separately, without changing their labels, lists,
+inputs, market functions or ship data. It requests a read-only warehouse
+snapshot on window entry and records the real native control tree, coordinates,
+vtable types and selection field. No buy, sell, deposit or withdrawal requests
+are sent by this client. The current server v0.3 remains usable.
 
-## Installation (private test server only)
+## Layout contract for the next native binding
 
-1. Stop FLServer and Freelancer. Back up EXE, character saves and the SQLite economy together. Install the corresponding server Warehouse.NET v0.3 artifact as before; keep original cfg files, DB and COMMON_SHA256.txt. Run server UNBLOCK.bat.
-2. Edit EXE/flhook_plugins/warehouse.cfg [General]: enabled = yes, purchase_to_warehouse = yes, ui_enabled = yes, direct_buy = yes. Restart server.
-3. Extract this CLIENT artifact in the client EXE folder. Run INSTALL_WAREHOUSE.bat. It verifies the exact hashes of Freelancer.exe, dacom.dll, common.dll and remoteserver.dll, disables the earlier FLClientProbe.dll entry and registers FLClientWarehouse.dll in dacom.ini [Libraries]. Original INI backup retained; no server DACOM modifications or executable-file patches.
-4. Start the client normally, dock at a normal NPC base and open commodity/equipment dealer. Lower area: Warehouse / Ship cargo / Buy to stock. Use the native icons and arrows to switch five categories, pick rows, change quantity, change step (1/10/100/1000/10000), MAX, and LOAD / UNLOAD / BUY. Three rows per page. Refresh obtains a new ticket.
-5. Buy to stock is a separate native mode. It displays server-priced offers from the base's market, not limited by free hold. Original dealer Buy is unchanged and uses the already tested automatic commodity storage feature. Existing rank, rep, purchase policies and credits apply. The client does not control the price or ownership. NPC base markets only; no player-base dynamic market overrides or ship purchases.
-6. UI log: EXE/FLClientWarehouse.log. Server logs: EXE/FLHook.NET/FLHook.NET.log and EXE/flhook_plugins/FLBridge.log. If controls overlap or client crashes, use REMOVE_WAREHOUSE.bat after exiting game. No automatic retry of a purchase without confirmation.
+* NPC dealer: original merchant on the right, warehouse replaces the ship
+  inventory presentation on the left. Central native quantity/confirmation UI.
+  Purchase and sale use the local warehouse, not the ship hold.
+* Docked personal inventory: original ship inventory on the left, warehouse
+  on the right. Center controls load/unload with hold and ammo validation.
+* In space: ordinary personal inventory only.
+* Five categories, original item images and names, native scrolling and controls.
+  No bottom overlay, no fake cargo entries or market prices.
 
-Stock categories: Commodity, Internal Equipment, External Equipment, Weapons, Ammunition. Some Discovery-specific archetypes require category_override in warehouse.cfg. This version only allows normal undamaged nonmission unmounted goods whose engine Good ID equals equipment archetype ID, and limits ammo loaded by known INI limits; ships, unique/damaged/mission gear and installed gear are not transferred. Stock from v0.2 is retained, migrated as commodity. Direct purchases write a durable intent, verify actual and saved debit, then credit SQLite. Ambiguous operations lock the account warehouse; use cswarehousepending and reconcile manually with server stopped. Do not restore one database/save without the other.
+Static evidence from the supplied PE32: NN_Dealer vtable 0x5D192C/update
+0x47FEF0; NN_Inventory vtable 0x5D0EEC/update 0x47B310; dealer+0x974
+links the paired inventory, inventory+0x360 links back. The common row widgets
+are ItemName01..05, ItemQuantity01..05, ItemView01..05, ItemMesh1..5,
+ItemButton1..5, etc. Native filters exist. The live UI tree must be checked
+because the child hierarchy, actual geometry and widget availability vary by
+context. Do not replace displayed rows until the backing native handlers are
+routed safely.
 
-WH2 uses the native chat transport and request GUIDs; the server sends private channel 0x10000 RDL TEXT messages. The client reads only matching pending request IDs; it never interprets arbitrary chat as purchase requests. The server validates account, base, item, quote, rank, reputation, policy, quantity and single-use ticket before every operation. If the live transport fails, do not type the hidden protocol or retry uncertain operations: use the logs. The full graphics, UI coordinate layout, actual network behavior and loaded client inventory must be confirmed in the game.
+Server preparation: WH2 select <shop|cargo|local> <archetype-id> returns one
+verified row and a one-use ticket; the existing act endpoint revalidates the
+ticket. Direct purchase never calls AddCargo. Direct sale is not implemented.
+
+## Optional one-pass diagnostic
+
+Close game; replace client FLClientWarehouse.dll with this audit DLL. No
+server update required for the audit. Existing dacom.ini entry can stay.
+Open Commodity Trader, click two different real goods; close dealer, open
+personal inventory on a docked planet, click an actual unmounted cargo item,
+close inventory and launch to space; open personal inventory again. Close
+game and send EXE/FLClientWarehouse.log. This version does NOT display the
+new warehouse panes; it is an ABI/transport audit. Older logs may be in
+FLClientProbe.log due to the v0.3 filename bug. No actual game data files
+bundled. CI verifies only compilation and the protocol parser, not live ABI.
