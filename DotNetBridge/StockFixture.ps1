@@ -37,3 +37,98 @@ if($mem.Position -ne 32){throw 'Bad synthetic BINI offset'}
 $w.Write($strings);$w.Flush()
 [IO.File]::WriteAllBytes((Join-Path (Split-Path $Root -Parent) 'DATA\initialworld.ini'),$mem.ToArray())
 $w.Dispose();$mem.Dispose()
+
+# Enable the candidate modules only in this isolated fixture. Original configs
+# are never shipped over the administrator's EXE\flhook_plugins directory.
+$plugins=Join-Path $Root 'flhook_plugins'
+$data=Join-Path (Split-Path $Root -Parent) 'DATA\equipment'
+@'
+MarketFucker
+PlayerControl
+BalanceMagic
+Cloak
+Alley
+NpcControl
+DroneBays
+MobileDocking
+PlayerBases
+Events
+'@ | Set-Content -Encoding ASCII (Join-Path $Root 'FLHook.NET\PORTS_ENABLED.txt')
+@'
+[items]
+item = fixture_watched
+'@ | Set-Content -Encoding ASCII (Join-Path $plugins 'alley_mf.cfg')
+@'
+[BaseGood]
+base = li01_01_base
+'@ | Set-Content -Encoding ASCII (Join-Path $data 'market_commodities.ini')
+@'
+[Good]
+nickname = fixture_watched
+category = equipment
+[Good]
+nickname = fixture_ammo
+category = equipment
+[Good]
+nickname = fixture_nobuy
+category = equipment
+'@ | Set-Content -Encoding ASCII (Join-Path $data 'goods.ini')
+@'
+[General]
+LocalChatRange = 6000
+[NoBuy]
+li01_01_base = fixture_nobuy
+'@ | Set-Content -Encoding ASCII (Join-Path $plugins 'playercntl.cfg')
+@'
+[Cloak]
+nickname = fixture_gun
+warmup_time = 0
+cooldown_time = 0
+hold_size_limit = 0
+'@ | Set-Content -Encoding ASCII (Join-Path $plugins 'cloak.cfg')
+@'
+[npcs]
+npc = fixture_npc, fixture_ship, fixture_loadout, ci_faction, 0
+[fleet]
+fleetname = fixture_fleet
+fleetmember = fixture_npc, 2
+[names]
+name = 100
+'@ | Set-Content -Encoding ASCII (Join-Path $plugins 'alley_npc.cfg')
+@'
+[DroneArch]
+aliasName = fixture_drone
+archetype = fixture_ship
+loadout = fixture_loadout
+[BayArch]
+equipmentId = fixture_gun
+launchtime = 10
+availabledrone = fixture_drone
+validtarget = 6
+'@ | Set-Content -Encoding ASCII (Join-Path $plugins 'dronebays.cfg')
+@'
+[Config]
+allowedmodule = fixture_gun
+cargo_capacity_limit = 300
+'@ | Set-Content -Encoding ASCII (Join-Path $plugins 'dockingmodules.cfg')
+@'
+[recipe]
+nickname = fixture_recipe
+produced_item = fixture_ammo
+infotext = fixture_recipe
+cooking_rate = 3
+reqlevel = 0
+consumed = fixture_ore, 7
+'@ | Set-Content -Encoding ASCII (Join-Path $plugins 'base_recipe_items.cfg')
+@'
+[config]
+enabled = 1
+[CombatEvent]
+id = fixture_event
+name = Test Event
+objectivemax = 10
+system = li01
+allowedid = fixture_gun
+targetid = fixture_gun
+bonusplayer = 100, 2
+'@ | Set-Content -Encoding ASCII (Join-Path $plugins 'events.cfg')
