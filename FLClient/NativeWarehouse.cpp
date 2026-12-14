@@ -82,6 +82,7 @@ bool ReplaceCall(uintptr_t site,uintptr_t oldTarget,uintptr_t newTarget){
     return ok;
 }
 void Restore(){
+    RemoveTransferKeyHook();
     if(transferFillPatched)ReplaceCall(0x47ff89,reinterpret_cast<uintptr_t>(&TransferDealerFill),0x482a90);
     transferFillPatched=false;
     if(dealerEventPatched)ReplaceSlot(dealerTable+0xa8,reinterpret_cast<uintptr_t>(&WarehouseDealerEvent),0x4822a0);
@@ -172,7 +173,7 @@ bool Init(){
     if(!dealerEventPatched||!transferFillPatched){
         Restore();Log("Transfer hooks rejected; original code restored.");return false;
     }
-    Log("FLClient stock warehouse Transfer v0.5 active: F8 toggles native trade/transfer.");return true;
+    Log("FLClient stock warehouse Transfer input test active: F8 toggles native trade/transfer.");return true;
 
 }
 }
