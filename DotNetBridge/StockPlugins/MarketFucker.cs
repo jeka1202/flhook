@@ -62,10 +62,10 @@ public sealed class MarketFucker : Plugin {
         if(e.Type==EventType.Tick){Initialize();return;}
         if(!ready||e.ClientId==0)return;
         if(e.Type==EventType.Connect||e.Type==EventType.Disconnect||e.Type==EventType.CharacterSelect||e.Type==EventType.BaseEnter||e.Type==EventType.PlayerLaunch){sales.Remove(e.ClientId);return;}
-        if(e.Type!=EventType.GoodBuy&&e.Type!=EventType.GoodSell)return;
+        if(e.Type!=EventType.Buy&&e.Type!=EventType.Sell)return;
         Player p=e.Player;uint b=p.Location.BaseId;var good=StockGoods.Find(e.A);
         if(good==null||good.Category!="equipment"||!watched.ContainsKey(e.A)||!bases.Contains(b)||e.SignedB<=0)return;
-        if(e.Type==EventType.GoodSell){Change(p.Id,e.A,1);Audit(p,b,e.A,"sale callback");}
+        if(e.Type==EventType.Sell){Change(p.Id,e.A,1);Audit(p,b,e.A,"sale callback");}
         else if(Sales(p.Id,e.A)>0){Change(p.Id,e.A,-1);Audit(p,b,e.A,"buyback callback");}
     }
 }
