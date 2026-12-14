@@ -43,7 +43,7 @@ enum BridgeEvent { EvTick=1,EvConnect,EvDisconnect,EvLogin,EvCharacter,
     EvLaunch,EvBaseEnter,EvBaseExit,EvJump,EvSwitchOut,EvLaunchComplete,
     EvDeath,EvBaseDestroyed,EvCashChange,EvCashSet,EvBuy,EvSell,EvJettison,
     EvTradeAccept,EvCharacterCreated,EvCharacterDestroyed,EvItemAdded,
-    EvItemRemoved,EvShutdown };
+    EvItemRemoved,EvShutdown,EvBuyBegin };
 inline void RecordText(wchar_t (&dst)[128],const std::wstring& s) {
     wcsncpy_s(dst,128,s.c_str(),_TRUNCATE);
 }
