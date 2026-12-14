@@ -290,7 +290,39 @@ int main(int argc,char** argv) {
     if(!whMode||!whCount||!whFail||!whHold)return 100;
     whMode(1);location(12,77);
     if(argc==1){
-        if(!user(42,L"/wh put fixture_ore 12")||whCount()!=8)return 101;
+        auto frames=reinterpret_cast<const wchar_t*(__cdecl*)()>(GetProcAddress(hook,"BridgeWarehouseFrames"));
+        auto clearFrames=reinterpret_cast<void(__cdecl*)()>(GetProcAddress(hook,"BridgeWarehouseClearFrames"));
+        if(!frames||!clearFrames)return 114;
+        const std::wstring request=L"0123456789abcdef0123456789abcdef";
+        auto snapshot=[&](const wchar_t* mode)->std::wstring{
+            Sleep(110);clearFrames();std::wstring cmd=L"/whui "+request+L" snapshot "+mode+L" 1";
+            if(!user(42,cmd.c_str()))return L"";
+            return frames();
+        };
+        auto ticket=[](const std::wstring& data)->std::wstring{
+            auto start=data.find(L"|BEGIN|");if(start==std::wstring::npos)return L"";
+            start+=7;
+            for(int i=0;i<4;i++){start=data.find(L'|',start);if(start==std::wstring::npos)return L"";++start;}
+            return data.substr(start,data.find(L'|',start)-start);
+        };
+        auto move=[&](const std::wstring& token,int count,const wchar_t* expected)->bool{
+            Sleep(110);clearFrames();
+            std::wstring cmd=L"/whui "+request+L" move "+token+L" 1005 "+std::to_wstring(count);
+            return user(42,cmd.c_str())&&std::wstring(frames()).find(expected)!=std::wstring::npos;
+        };
+        std::wstring cargo=snapshot(L"cargo"),token=ticket(cargo);
+        if(token.size()!=32||cargo.find(L"|ROW|0|12|77|1005|20|")==std::wstring::npos||
+           cargo.find(L"|END|1</TEXT>")==std::wstring::npos)return 115;
+        if(!move(token,12,L"|OK|")||whCount()!=8)return 116;
+        if(!move(token,12,L"|ERROR|")||whCount()!=8)return 117;
+        std::wstring local=snapshot(L"local");token=ticket(local);
+        if(token.size()!=32||local.find(L"|ROW|0|12|77|1005|12|")==std::wstring::npos)return 118;
+        location(13,78);
+        if(!move(token,1,L"|ERROR|")||whCount()!=8)return 119;
+        location(12,77);
+        std::wstring assets=snapshot(L"assets");
+        if(ticket(assets)!=L"-"||assets.find(L"|ROW|0|12|77|1005|12|")==std::wstring::npos)return 120;
+        puts("PASS: Warehouse UI private snapshot frames, one-use transfer ticket, replay refusal, stale base refusal, read-only assets");
         whHold(0);
         if(!user(42,L"/wh get fixture_ore 5")||whCount()!=8)return 102;
         whHold(50);whMode(2);
