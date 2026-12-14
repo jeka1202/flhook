@@ -11,7 +11,7 @@ findstr /L /C:"?Get_PluginInfo@@YAPAUPLUGIN_INFO@@XZ" "%DIST%\native-exports.txt
 findstr /L /C:"FLBridge_Register" "%DIST%\native-exports.txt" >nul || exit /b 1
 findstr /L /C:"FLBridge_Reply" "%DIST%\native-exports.txt" >nul || exit /b 1
 dumpbin /headers "%DIST%\flhook_plugins\FLBridge.dll" | findstr /C:"14C machine (x86)" || exit /b 1
-"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs Extended.cs RawHooks.cs Stock.cs Industry.cs || exit /b 1
+"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs Extended.cs RawHooks.cs Stock.cs Industry.cs HookExt.cs Telemetry.cs || exit /b 1
 "%CSC%" /nologo /target:library /platform:x86 /optimize+ /reference:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" /out:"%DIST%\FLHook.NET\FLHook.NET.dll" Core.cs RuntimeHost.cs || exit /b 1
 copy /Y Welcome.cs "%DIST%\FLHook.NET\Plugins\Welcome.cs" >nul || exit /b 1
 copy /Y StockPlugins\*.cs "%DIST%\FLHook.NET\Plugins\" >nul || exit /b 1
@@ -21,6 +21,7 @@ copy /Y "..\Binaries\bin-conf\flhook_plugins\laz_help.cfg" "%DIST%\FLHook.NET\De
 copy /Y STOCK_PLUGINS.md "%DIST%\STOCK_PLUGINS.md" >nul || exit /b 1
 copy /Y V04_STOCK.md "%DIST%\V04_STOCK.md" >nul || exit /b 1
 copy /Y V041_INDUSTRY.md "%DIST%\V041_INDUSTRY.md" >nul || exit /b 1
+copy /Y V042_SERVICES.md "%DIST%\V042_SERVICES.md" >nul || exit /b 1
 copy /Y BUILD_PLUGINS.bat "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" >nul || exit /b 1
 copy /Y README.md "%DIST%\README.md" >nul || exit /b 1
 copy /Y API.md "%DIST%\API.md" >nul || exit /b 1
@@ -98,11 +99,38 @@ echo [Player]
 echo name = CI Pilot
 echo tstamp = 0,0
 echo money = 12345
+echo [flhook]
+echo old_count = 17
+echo old_wide = 00480416
 ) > "%SMOKE%\accounts\fixture\pilot.fl"
+(
+echo [General]
+echo managed_enabled = yes
+echo ping = yes
+echo interval_seconds = 1
+echo output = player_status.json
+echo include_ip = no
+) > "%SMOKE%\flhook_plugins\jsonbuddy.cfg"
+(
+echo [Kick]
+echo PingKickFrame = 2
+echo LossKickFrame = 4
+echo LagDetectionFrame = 2
+echo LagDetectionMinimum = 1
+) > "%SMOKE%\FLHook.ini"
+(
+echo [Ship]
+echo nickname = fixture_ship
+) > "%CD%\DATA\ships\shiparch.ini"
+(
+echo [Tractor]
+echo nickname = fixture_gun
+) > "%CD%\DATA\equipment\misc_equip.ini"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%CD%\StockFixture.ps1" -Root "%SMOKE%" || exit /b 1
 copy /Y ApiSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ApiSmokePlugin.cs" >nul || exit /b 1
 copy /Y ExtendedSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ExtendedSmokePlugin.cs" >nul || exit /b 1
 copy /Y ReloadSmoke.cs "%SMOKE%\FLHook.NET\Plugins\ReloadSmoke.cs" >nul || exit /b 1
+copy /Y HookExtSmoke.cs "%SMOKE%\FLHook.NET\Plugins\HookExtSmoke.cs" >nul || exit /b 1
 (echo 88& echo 154& echo 177) > "%SMOKE%\FLHook.NET\HOOKS.txt"
 del /Q "%SMOKE%\FLHook.NET\Compiled\*.dll"
 copy /Y "%DIST%\flhook_plugins\FLBridge.dll" "%SMOKE%\flhook_plugins\FLBridge.dll" >nul || exit /b 1
@@ -132,5 +160,5 @@ findstr /L /C:"PROBE PASS Ship archetype: 999" "%SMOKE%\FLHook.NET\FLHook.NET.lo
 findstr /L /C:"PROBE PASS Ship mass: 250.5" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"Successfully refreshed 2 characters for CI Pilot" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"Loaded 1 factions" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
-echo CI smoke test passed (including eight stock plugins).
+echo CI smoke test passed (including ten stock plugins).
 exit /b 0
