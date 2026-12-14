@@ -11,8 +11,12 @@ findstr /L /C:"?Get_PluginInfo@@YAPAUPLUGIN_INFO@@XZ" "%DIST%\native-exports.txt
 findstr /L /C:"FLBridge_Register" "%DIST%\native-exports.txt" >nul || exit /b 1
 findstr /L /C:"FLBridge_Reply" "%DIST%\native-exports.txt" >nul || exit /b 1
 dumpbin /headers "%DIST%\flhook_plugins\FLBridge.dll" | findstr /C:"14C machine (x86)" || exit /b 1
-"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs Extended.cs RawHooks.cs Stock.cs Industry.cs HookExt.cs Telemetry.cs Migration.cs || exit /b 1
+"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs Extended.cs RawHooks.cs Stock.cs Industry.cs HookExt.cs Telemetry.cs Migration.cs EconomyStore.cs || exit /b 1
 "%CSC%" /nologo /target:library /platform:x86 /optimize+ /reference:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" /out:"%DIST%\FLHook.NET\FLHook.NET.dll" Core.cs RuntimeHost.cs || exit /b 1
+python AcquireSqlite.py || exit /b 1
+cl /nologo /TC /O2 /LD /MT /D_WIN32_WINNT=0x0601 /DWINVER=0x0601 /DSQLITE_WIN32_MIN_VERSION=0x0601 /DSQLITE_OMIT_LOAD_EXTENSION /DSQLITE_THREADSAFE=1 "/DSQLITE_API=__declspec(dllexport)" sqlite-build\sqlite3.c /link /MACHINE:X86 /SUBSYSTEM:WINDOWS,6.01 /OUT:"%DIST%\FLHook.NET\warehouse_sqlite3.dll" || exit /b 1
+dumpbin /headers "%DIST%\FLHook.NET\warehouse_sqlite3.dll" | findstr /C:"14C machine (x86)" || exit /b 1
+copy /Y WAREHOUSE_V01.md "%DIST%\WAREHOUSE_V01.md" >nul || exit /b 1
 copy /Y Welcome.cs "%DIST%\FLHook.NET\Plugins\Welcome.cs" >nul || exit /b 1
 copy /Y StockPlugins\*.cs "%DIST%\FLHook.NET\Plugins\" >nul || exit /b 1
 mkdir "%DIST%\FLHook.NET\Defaults"
@@ -128,6 +132,11 @@ echo nickname = fixture_ship
 echo [Tractor]
 echo nickname = fixture_gun
 ) > "%CD%\DATA\equipment\misc_equip.ini"
+(
+echo [General]
+echo enabled = yes
+echo max_transfer = 100000
+) > "%SMOKE%\flhook_plugins\warehouse.cfg"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%CD%\StockFixture.ps1" -Root "%SMOKE%" || exit /b 1
 copy /Y ApiSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ApiSmokePlugin.cs" >nul || exit /b 1
 copy /Y ExtendedSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ExtendedSmokePlugin.cs" >nul || exit /b 1
@@ -162,5 +171,6 @@ findstr /L /C:"PROBE PASS Ship archetype: 999" "%SMOKE%\FLHook.NET\FLHook.NET.lo
 findstr /L /C:"PROBE PASS Ship mass: 250.5" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"Successfully refreshed 2 characters for CI Pilot" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"Loaded 1 factions" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
-echo CI smoke test passed (previous ten ports and v0.5 candidate modules).
+python VerifyWarehouse.py "%SMOKE%\FLHook.NET\Data\Economy\economy.sqlite3" || exit /b 1
+echo CI smoke test passed (including Warehouse.NET).
 exit /b 0
