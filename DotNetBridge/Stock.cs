@@ -18,6 +18,7 @@ namespace FLHook.NET {
         }
         public static string Id(string character){uint unused;return Call(1,character,out unused);}
         public static uint OnlineClient(string character){uint id;Call(2,character,out id);return id;}
+        public static string CharacterFileName(string character){uint unused;return Call(4,character,out unused);}
         public static string SaveDirectory(string character){uint unused;return Call(3,character,out unused);}
     }
     public sealed class IniEntry {
