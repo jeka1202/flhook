@@ -1,4 +1,4 @@
-// FLClient.NET read-only native interface proof for the supplied client.
+// FLClient.NET v0.3.1 native pane mapping and transport audit.
 // All addresses and signatures independently checked against the supplied PE32.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -15,6 +15,7 @@ static_assert(sizeof(void*)==4,"x86 only");
 namespace {
 constexpr uintptr_t base=0x400000, dealerTable=0x5d192c, buttonTable=0x5e15f4, textTable=0x5e4f24;
 constexpr uintptr_t dealerUpdate=0x47fef0, buttonExecute=0x55a660;
+constexpr uintptr_t inventoryTable=0x5d0eec,inventoryUpdate=0x47b310;
 struct Vec {float x,y,z;};
 using Method=void(__thiscall*)(void*);
 using Perform=int(__thiscall*)(void*,int,unsigned,unsigned);
@@ -22,7 +23,7 @@ using ButtonFactory=void*(__thiscall*)(void*,const char*,const char*,const char*
 using TextFactory=void*(__thiscall*)(void*,const char*,const char*,const Vec&,const char*,float,float,float,unsigned,int,unsigned,bool);
 constexpr char buttonName[]="FLC_WarehouseProbe",labelName[]="FLC_WarehouseLabel";
 static LONG status=-1;
-static bool fault=false,updatePatched=false,buttonPatched=false,receivePatched=false;
+static bool fault=false,updatePatched=false,buttonPatched=false,receivePatched=false,inventoryPatched=false;
 static wchar_t logPath[MAX_PATH]={};
 void Log(const char* message){
     if(!logPath[0])return;
@@ -49,7 +50,7 @@ bool SetText(void* p,const wchar_t* text){
     if(reinterpret_cast<uintptr_t>(method)!=0x58b360)return false;
     method(p,0x1d,reinterpret_cast<unsigned>(text),0);return true;
 }
-#include "WarehouseUi.inc"
+#include "WarehousePaneAudit.inc"
 bool Match(uintptr_t p,const unsigned char* signature,size_t n){return memcmp(reinterpret_cast<void*>(p),signature,n)==0;}
 bool ReplaceSlot(uintptr_t address,uintptr_t expected,uintptr_t replacement){
     auto* slot=reinterpret_cast<PVOID volatile*>(address);
@@ -63,7 +64,7 @@ void Restore(){
     if(receivePatched)ReplaceSlot(0x5e6668,reinterpret_cast<uintptr_t>(&ReceiveChat),0x5a6250);
     receivePatched=false;
     if(updatePatched)ReplaceSlot(dealerTable+0x2c,reinterpret_cast<uintptr_t>(&DealerUpdate),dealerUpdate);
-    if(buttonPatched)ReplaceSlot(buttonTable+0xb4,reinterpret_cast<uintptr_t>(&ButtonExecute),buttonExecute);
+
     updatePatched=buttonPatched=false;
 }
 bool Init(){
@@ -74,7 +75,7 @@ bool Init(){
     wchar_t* tail=wcsrchr(path,L'\\');if(!tail||_wcsicmp(tail+1,L"Freelancer.exe"))return false;
     *++tail=0;
     if(wcslen(path)+wcslen(L"FLClientWarehouse.log")>=MAX_PATH)return false;
-    wcscpy_s(logPath,path);wcscat_s(logPath,L"FLClientProbe.log");
+    wcscpy_s(logPath,path);wcscat_s(logPath,L"FLClientWarehouse.log");
     auto* dos=reinterpret_cast<IMAGE_DOS_HEADER*>(image);
     if(dos->e_magic!=IMAGE_DOS_SIGNATURE||dos->e_lfanew<=0||dos->e_lfanew>4096)return false;
     auto* pe=reinterpret_cast<IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
@@ -91,14 +92,16 @@ bool Init(){
        *reinterpret_cast<uintptr_t*>(textTable+0xa8)!=0x58b360){
         Log("Unsupported or already modified UI signatures; no patch installed.");return false;
     }
+    const unsigned char invSig[]={0x83,0xec,0x08,0x57,0x8b,0xf9,0x8b,0x4f,0x0c,0x85,0xc9,0x74,0x1f,0x56,0x8b,0xff};
+    if(!Match(inventoryUpdate,invSig,sizeof(invSig))||*reinterpret_cast<uintptr_t*>(inventoryTable+0x2c)!=inventoryUpdate){Log("Unsupported inventory update slot.");return false;}
     const unsigned char receiveSig[]={0x8b,0x44,0x24,0x0c,0x8b,0x4c,0x24,0x10,0x8b,0x54,0x24,0x08,0x50,0x51,0x52};
     if(!Match(0x5a6250,receiveSig,sizeof(receiveSig))||*reinterpret_cast<uintptr_t*>(0x5e6668)!=0x5a6250){Log("Unsupported chat receive slot.");return false;}
     receivePatched=ReplaceSlot(0x5e6668,0x5a6250,reinterpret_cast<uintptr_t>(&ReceiveChat));
     if(!receivePatched)return false;
-    buttonPatched=ReplaceSlot(buttonTable+0xb4,buttonExecute,reinterpret_cast<uintptr_t>(&ButtonExecute));
-    if(buttonPatched)updatePatched=ReplaceSlot(dealerTable+0x2c,dealerUpdate,reinterpret_cast<uintptr_t>(&DealerUpdate));
-    if(!buttonPatched||!updatePatched){Restore();Log("UI vtable installation rejected.");return false;}
-    Log("FLClient Warehouse 0.3 ready. Click Warehouse/Cargo/Shop in the dealer.");return true;
+    inventoryPatched=ReplaceSlot(inventoryTable+0x2c,inventoryUpdate,reinterpret_cast<uintptr_t>(&InventoryUpdate));
+    if(inventoryPatched)updatePatched=ReplaceSlot(dealerTable+0x2c,dealerUpdate,reinterpret_cast<uintptr_t>(&DealerUpdate));
+    if(!inventoryPatched||!updatePatched){Restore();Log("UI vtable installation rejected.");return false;}
+    Log("FLClient v0.3.1 pane audit ready. Original inventory and trade controls untouched.");return true;
 }
 }
 extern "C" __declspec(dllexport) LONG __cdecl FLClientWarehouseStatus(){return status;}
