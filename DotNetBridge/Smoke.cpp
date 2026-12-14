@@ -14,7 +14,7 @@ int main(int argc,char** argv) {
     if(!infoFn)return 2;
     PLUGIN_INFO* p=infoFn();
     if(argc>1&&strcmp(argv[1],"reject")==0){if(p)return 3;puts("Unsupported FLHook rejected");return 0;}
-    if(!p||p->lstHooks.size()!=34||p->bMayUnload||p->bMayPause)return 4;
+    if(!p||p->lstHooks.size()!=35||p->bMayUnload||p->bMayPause)return 4;
     typedef int (__stdcall *UpdateFn)();
     typedef bool (__cdecl *UserFn)(unsigned,const std::wstring&);
     typedef void (__stdcall *LaunchFn)(unsigned,unsigned);
@@ -24,7 +24,7 @@ int main(int argc,char** argv) {
     CashFn cashBefore=nullptr;
     typedef void (__stdcall *MineFn)(unsigned,const void*,unsigned,unsigned,unsigned,unsigned);
     typedef void (__stdcall *CollisionFn)(const void*,unsigned);
-    MineFn mine=nullptr;CollisionFn collision=nullptr;LaunchFn baseEnter=nullptr;
+    MineFn mine=nullptr;CollisionFn collision=nullptr,movementUpdate=nullptr;LaunchFn baseEnter=nullptr;
     typedef void (__stdcall *BuyFn)(const void*,unsigned);
     typedef void (__stdcall *AddFn)(unsigned,const void*,int,float,bool,unsigned);
     BuyFn buy=nullptr;AddFn add=nullptr;
@@ -38,6 +38,7 @@ int main(int argc,char** argv) {
     for(auto& h:p->lstHooks) {
         if(h.eCallbackID==PLUGIN_HkIServerImpl_Update)update=reinterpret_cast<UpdateFn>(h.pFunc);
         if(h.eCallbackID==PLUGIN_UserCmd_Process)user=reinterpret_cast<UserFn>(h.pFunc);
+        if((int)h.eCallbackID==9)movementUpdate=reinterpret_cast<CollisionFn>(h.pFunc);
         if((int)h.eCallbackID==7)collision=reinterpret_cast<CollisionFn>(h.pFunc);
         if((int)h.eCallbackID==46)mine=reinterpret_cast<MineFn>(h.pFunc);
         if((int)h.eCallbackID==18)baseEnter=reinterpret_cast<LaunchFn>(h.pFunc);
@@ -52,7 +53,7 @@ int main(int argc,char** argv) {
         if((int)h.eCallbackID==43)login=reinterpret_cast<LoginFn>(h.pFunc);
         if((int)h.eCallbackID==189)control=reinterpret_cast<ControlFn>(h.pFunc);
     }
-    if(!update||!user||!launch||!cash||!death||!cashBefore||!damage||!time||!control||!login||!buy||!add||!mine||!collision||!baseEnter)return 5;
+    if(!update||!user||!launch||!cash||!death||!cashBefore||!damage||!time||!control||!login||!buy||!add||!mine||!collision||!baseEnter||!movementUpdate)return 5;
     // The status table must appear automatically, without a console command.
     DeleteFileA("console-output.txt");
     update();Sleep(160);update();
@@ -61,7 +62,7 @@ int main(int argc,char** argv) {
         return std::string(std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>());
     };
     std::string report=readText("console-output.txt");
-    if(report.find("FLHook.NET v0.4.1 | Generation 1")==std::string::npos||
+    if(report.find("FLHook.NET v0.4.2 | Generation 1")==std::string::npos||
        report.find("Chat cmds  Timers  Status")==std::string::npos||
        report.find("GetRep")==std::string::npos||
        report.find("HelpExpanded")==std::string::npos||
@@ -118,6 +119,11 @@ int main(int argc,char** argv) {
     typedef void (__cdecl *ResetFn)();
     auto reset=reinterpret_cast<ResetFn>(GetProcAddress(hook,"BridgeSmokeResetReload"));
     if(!one||!two||!reset||!user(42,L"/csreloadprobe")||!one())return 17;
+    auto hookExtPassed=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeHookExtPassed"));
+    auto hookExtReset=reinterpret_cast<ResetFn>(GetProcAddress(hook,"BridgeHookExtReset"));
+    if(!hookExtPassed||!hookExtReset)return 73;
+    hookExtReset();
+    if(!user(42,argc==1?L"/cshookextprobe write":L"/cshookextprobe read")||!hookExtPassed())return 74;
     if(argc==1) {
         const char* file="FLHook.NET\\Plugins\\ReloadSmoke.cs";
         const char* version2="using FLHook.NET; public sealed class ReloadSmoke : Plugin { [Command(\"csreloadprobe\")] public void Probe(Player p){p.Reply(\"reload v2\");} }";
@@ -137,6 +143,8 @@ int main(int argc,char** argv) {
         if(!user(42,L"/csreloadprobe")||!two())return 24;
         if(fopen_s(&fp,file,"wb")||!fp)return 25;
         fputs(version1,fp);fclose(fp);
+        hookExtReset();
+        if(!user(42,L"/cshookextprobe read")||!hookExtPassed())return 75;
         puts("PASS: new AppDomain activated, invalid reload rejected, old generation retained");
     }
     // Actual source-plugin purchase policy, including follow-up item and cash requests.
@@ -195,6 +203,35 @@ int main(int argc,char** argv) {
     if(oreCount()<=oldOre||oreCount()>oldOre+50)return 72;
     location(12,77);
     puts("PASS: MineControl authoritative zone and paired event checks, invalid hit rejected, bounded ore award");
+    puts("PASS: HookExt plain/FLS1 import, typed values, offline access, persistent sidecars, transfer queue; original saves unchanged");
+    // Real JSONBuddy plugin uses the mocked exported DirectPlay counters and
+    // typed movement queue, not fabricated JSON values.
+    auto netCounters=reinterpret_cast<void(__cdecl*)(unsigned,unsigned)>(GetProcAddress(hook,"BridgeFixtureNetworkCounters"));
+    auto pingPassed=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgePingPassed"));
+    if(!netCounters||!pingPassed)return 76;
+    location(0,77);
+    update();Sleep(1100);update();Sleep(1100);update();
+    if(!user(42,L"/ping")||!pingPassed())return 77;
+    netCounters(200,20);
+    Sleep(4100);update();
+    struct MoveWire{unsigned ship;float q[4],pos[3];double timestamp;float unused,throttle;unsigned char mode;};
+    static_assert(offsetof(MoveWire,timestamp)==32&&offsetof(MoveWire,mode)==48,"fixture movement ABI");
+    MoveWire move={};move.ship=900;
+    for(int i=1;i<=3;i++){move.timestamp=(double)i;movementUpdate(&move,42);}
+    Sleep(1100);update();
+    std::string json=readText("FLHook.NET\\Data\\JSONBuddy\\JSONBuddy\\player_status.json");
+    if(json.find("\"CI Pilot\"")==std::string::npos||json.find("\"ping\":42")==std::string::npos||
+       json.find("\"loss\":10")==std::string::npos||json.find("\"lag\":100")==std::string::npos||
+       json.find("\"ship\":\"fixture_ship\"")==std::string::npos||
+       json.find("\"ip\":\"\"")==std::string::npos||json.find("192.0.2.42")!=std::string::npos){
+        printf("JSON fixture: %s\n",json.c_str());return 78;
+    }
+    if(control(reinterpret_cast<void*>(2),L"getstats"))return 79;
+    if(!control(reinterpret_cast<void*>(1),L"getstats"))return 80;
+    if(readText("console-output.txt").find("charname=CI Pilot clientid=42 loss=10 lag=100")==std::string::npos)return 81;
+    if(!user(42,L"/pingtarget"))return 82;
+    location(12,77);
+    puts("PASS: JSONBuddy ping, loss and movement lag, JSON export without IP, local-only getstats");
     if(!user(42,L"/rep")||!user(42,L"/rep*")||!user(42,L"/helpmenu fixture")||
        !user(42,L"/rules")||!user(42,L"/start")||!user(42,L"/freelancer")||!user(42,L"/refresh"))return 27;
     auto stock=reinterpret_cast<CheckFn>(GetProcAddress(hook,"BridgeSmokeStockPassed"));
