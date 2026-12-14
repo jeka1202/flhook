@@ -65,6 +65,7 @@ static int WarehouseSave(WS){
 extern "C" __declspec(dllexport) void __cdecl BridgeWarehouseMode(int mode){warehouseMode=mode;WarehouseSave(L"id 42");}
 extern "C" __declspec(dllexport) int __cdecl BridgeWarehouseCount(){return warehouseCount;}
 extern "C" __declspec(dllexport) void __cdecl BridgeWarehouseFail(){warehouseFail=true;}
+extern "C" __declspec(dllexport) void __cdecl BridgeWarehousePurchase(int count,int debit){warehouseCount+=count;cash-=debit;}
 static int Kick(WS){stockKicks++;return 0;}
 static int KickReason(WS,WS){stockOffline=true;stockKicks++;return 0;}
 static void* Account(WS name){return (name==L"CI Pilot"||name==L"CI Pilot 2")?&fakeAccount:nullptr;}
