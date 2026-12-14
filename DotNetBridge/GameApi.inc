@@ -47,6 +47,23 @@ extern "C" int __stdcall FLBridge_Api(int op,unsigned id,const wchar_t* argument
         std::wstring arg=argument?argument:L"";
         ApiRecord r={};int code=0;
         switch(op) {
+        case ApiConnection: {
+            if(!Valid(id))return 3;
+            // DPN_CONNECTION_INFO, 23 DWORDs: size, latency, throughput, peak,
+            // bytes/packets guaranteed, bytes/packets non-guaranteed,
+            // bytes/packets retried, bytes/packets dropped, etc.
+            DWORD ci[23]={};ci[0]=sizeof(ci);
+            code=Hook<int(__cdecl*)(unsigned,DWORD*)>(68)(id,ci);
+            if(!code){
+                r.a=ci[1];r.b=ci[5];r.c=ci[7];r.d=ci[9];memcpy(&r.number,&ci[11],4);
+            }
+            break;
+        }
+        case ApiPlayerIP: {
+            if(!Valid(id))return 3;
+            std::wstring ip;Hook<void(__cdecl*)(unsigned,std::wstring&)>(75)(id,ip);
+            RecordText(r.name,ip);break;
+        }
         case ApiPlayer: {
             HookPlayerInfo p={};
             code=Hook<int(__cdecl*)(WS,HookPlayerInfo&,bool)>(76)(IdText(id),p,false);
