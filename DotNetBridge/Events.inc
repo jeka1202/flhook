@@ -32,8 +32,16 @@ static void __cdecl OnDeath(const std::wstring& message,unsigned system,unsigned
 static void __cdecl OnBaseDestroyed(unsigned object,unsigned killer) {returncode=DEFAULT_RETURNCODE;Emit(EvBaseDestroyed,killer,object,0);}
 static void __stdcall OnCashChangeAfter(int amount,unsigned client) {returncode=DEFAULT_RETURNCODE;Emit(EvCashChange,client,(unsigned)amount,0);}
 static void __stdcall OnCashSetAfter(int amount,unsigned client) {returncode=DEFAULT_RETURNCODE;Emit(EvCashSet,client,(unsigned)amount,0);}
-static void __stdcall OnBuyAfter(const void*,unsigned client) {returncode=DEFAULT_RETURNCODE;Emit(EvBuy,client,0,0);}
-static void __stdcall OnSellAfter(const void*,unsigned client) {returncode=DEFAULT_RETURNCODE;ResetPurchase(client);Emit(EvSell,client,0,0);}
+static void __stdcall OnBuyAfter(const void* ptr,unsigned client) {
+    returncode=DEFAULT_RETURNCODE;unsigned fields[4]={};SIZE_T got=0;
+    if(ptr&&ReadProcessMemory(GetCurrentProcess(),ptr,fields,sizeof(fields),&got)&&got==sizeof(fields))Emit(EvBuy,client,fields[2],fields[3]);
+    else Emit(EvBuy,client,0,0);
+}
+static void __stdcall OnSellAfter(const void* ptr,unsigned client) {
+    returncode=DEFAULT_RETURNCODE;ResetPurchase(client);unsigned fields[3]={};SIZE_T got=0;
+    if(ptr&&ReadProcessMemory(GetCurrentProcess(),ptr,fields,sizeof(fields),&got)&&got==sizeof(fields))Emit(EvSell,client,fields[1],fields[2]);
+    else Emit(EvSell,client,0,0);
+}
 static void __stdcall OnJettisonAfter(unsigned client,const void*) {returncode=DEFAULT_RETURNCODE;Emit(EvJettison,client,0,0);}
 static void __stdcall OnTradeAfter(unsigned client,bool accepted) {returncode=DEFAULT_RETURNCODE;Emit(EvTradeAccept,client,accepted?1u:0u,0);}
 static void __stdcall OnCharCreateAfter(const void*,unsigned client) {returncode=DEFAULT_RETURNCODE;Emit(EvCharacterCreated,client,0,0);}
