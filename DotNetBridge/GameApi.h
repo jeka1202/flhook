@@ -37,7 +37,7 @@ enum ApiOp {
     ApiEngineState,ApiReserved,ApiSetReserved,ApiBaseNickname,ApiSystemNickname,
     ApiClientByShip,ApiClientByName,ApiNPCSpawn,ApiStats,ApiBaseHealth,
     ApiPosition,ApiHealth,ApiShield,ApiTarget,ApiMotion,ApiRelativeHealth,
-    ApiPlayerIds,ApiRemainingHold,ApiXmlMessage,ApiResetRep,ApiCharacterMenu,ApiConnection,ApiPlayerIP
+    ApiPlayerIds,ApiRemainingHold,ApiXmlMessage,ApiResetRep,ApiCharacterMenu,ApiConnection,ApiPlayerIP,ApiEquipAvailable,ApiEquipActivate
 };
 enum BridgeEvent { EvTick=1,EvConnect,EvDisconnect,EvLogin,EvCharacter,
     EvLaunch,EvBaseEnter,EvBaseExit,EvJump,EvSwitchOut,EvLaunchComplete,
