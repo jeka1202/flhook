@@ -11,7 +11,7 @@ findstr /L /C:"?Get_PluginInfo@@YAPAUPLUGIN_INFO@@XZ" "%DIST%\native-exports.txt
 findstr /L /C:"FLBridge_Register" "%DIST%\native-exports.txt" >nul || exit /b 1
 findstr /L /C:"FLBridge_Reply" "%DIST%\native-exports.txt" >nul || exit /b 1
 dumpbin /headers "%DIST%\flhook_plugins\FLBridge.dll" | findstr /C:"14C machine (x86)" || exit /b 1
-"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs Extended.cs RawHooks.cs Stock.cs || exit /b 1
+"%CSC%" /nologo /target:library /platform:x86 /optimize+ /out:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" SDK.cs Extended.cs RawHooks.cs Stock.cs Industry.cs || exit /b 1
 "%CSC%" /nologo /target:library /platform:x86 /optimize+ /reference:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" /out:"%DIST%\FLHook.NET\FLHook.NET.dll" Core.cs RuntimeHost.cs || exit /b 1
 copy /Y Welcome.cs "%DIST%\FLHook.NET\Plugins\Welcome.cs" >nul || exit /b 1
 copy /Y StockPlugins\*.cs "%DIST%\FLHook.NET\Plugins\" >nul || exit /b 1
@@ -20,6 +20,7 @@ copy /Y DefaultsV04\*.cfg "%DIST%\FLHook.NET\Defaults\" >nul || exit /b 1
 copy /Y "..\Binaries\bin-conf\flhook_plugins\laz_help.cfg" "%DIST%\FLHook.NET\Defaults\laz_help.cfg" >nul || exit /b 1
 copy /Y STOCK_PLUGINS.md "%DIST%\STOCK_PLUGINS.md" >nul || exit /b 1
 copy /Y V04_STOCK.md "%DIST%\V04_STOCK.md" >nul || exit /b 1
+copy /Y V041_INDUSTRY.md "%DIST%\V041_INDUSTRY.md" >nul || exit /b 1
 copy /Y BUILD_PLUGINS.bat "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" >nul || exit /b 1
 copy /Y README.md "%DIST%\README.md" >nul || exit /b 1
 copy /Y API.md "%DIST%\API.md" >nul || exit /b 1
@@ -31,6 +32,7 @@ call "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" || exit /b 1
 cd /d "%~dp0"
 cl /nologo /LD /O2 /EHsc /MD SmokeHook.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\FLHook.dll" || exit /b 1
 cl /nologo /LD /O2 /EHsc /MD SmokeEngine.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\server.dll" || exit /b 1
+cl /nologo /LD /O2 /EHsc /MD SmokeCommon.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\common.dll" || exit /b 1
 cl /nologo /O2 /EHsc /MD Smoke.cpp /link /MACHINE:X86 /OUT:"%SMOKE%\Smoke.exe" || exit /b 1
 xcopy /E /I /Y "%DIST%\FLHook.NET" "%SMOKE%\FLHook.NET" >nul || exit /b 1
 mkdir "%CD%\DATA" "%SMOKE%\accounts\fixture" "%SMOKE%\flhook_plugins"
@@ -64,6 +66,33 @@ echo [commodity]
 echo commodity = fixture_allowed
 echo tag = CI
 ) > "%SMOKE%\flhook_plugins\commodity_restrictions.cfg"
+mkdir "%CD%\DATA\equipment" "%CD%\DATA\ships"
+(
+echo [Gun]
+echo nickname = fixture_gun
+echo projectile_archetype = fixture_ammo
+echo [Munition]
+echo nickname = fixture_ammo
+echo ammo_limit = 10
+) > "%CD%\DATA\equipment\weapon_equip.ini"
+(
+echo [BaseGood]
+echo base = li01_01_base
+echo MarketGood = fixture_ammo, 0, -1, 150, 500, 0, 1
+) > "%CD%\DATA\equipment\market_misc.ini"
+(
+echo [config]
+echo enabled = yes
+echo managed_enabled = yes
+) > "%SMOKE%\flhook_plugins\autobuy.cfg"
+(
+echo [MiningGeneral]
+echo managed_enabled = yes
+echo GenericFactor = 100
+echo MaxHitsPerSecond = 8
+echo [ZoneBonus]
+echo fixture_zone, 100, , 0, 1000
+) > "%SMOKE%\flhook_plugins\minecontrol.cfg"
 (
 echo [Player]
 echo name = CI Pilot
@@ -103,5 +132,5 @@ findstr /L /C:"PROBE PASS Ship archetype: 999" "%SMOKE%\FLHook.NET\FLHook.NET.lo
 findstr /L /C:"PROBE PASS Ship mass: 250.5" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"Successfully refreshed 2 characters for CI Pilot" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
 findstr /L /C:"Loaded 1 factions" "%SMOKE%\FLHook.NET\FLHook.NET.log" >nul || exit /b 1
-echo CI smoke test passed (including six stock plugins).
+echo CI smoke test passed (including eight stock plugins).
 exit /b 0
