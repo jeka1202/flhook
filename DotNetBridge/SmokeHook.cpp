@@ -1,11 +1,13 @@
 #include "GameApi.h"
 #include <cwchar>
 #include <cstdarg>
+#include <cstring>
 static bool extPassed=false, reloadOne=false,reloadTwo=false,apiPassed=false,replied=false, banned=false,reserved=false,npcDisabled=false;
 static unsigned playerCount=1,serverLoad=17;
 static bool stockRep=false,stockHelp=false,stockIFF=false,stockRefresh=false,stockOffline=false;
 static unsigned stockKicks=0,fixtureBeams=0;
-static bool connArmed=false;
+static bool connArmed=false,hookExtPassed=false,pingPassed=false;
+static unsigned fixtureSent=100,fixtureFailed=10;
 static int fakeAccount=1;
 static std::string acctRoot="accounts\\\\";
 static int cash=123456,cargoCount=8,ammoCount=0;
@@ -25,6 +27,8 @@ __declspec(dllexport) void PrintUserCmdText(unsigned client,std::wstring format,
     stockIFF=stockIFF||(value&&wcsstr(value,L"Freelancer IFF granted"));
     stockRefresh=stockRefresh||(value&&wcsstr(value,L"Refreshing all characters"));
     connArmed=connArmed||(value&&wcsstr(value,L"Redirecting undock"));
+    hookExtPassed=hookExtPassed||(value&&wcscmp(value,L"HookExt tests passed")==0);
+    pingPassed=pingPassed||(value&&wcsstr(value,L"Ping: 42ms"));
     apiPassed=apiPassed||(client==42&&format==L"%ls"&&value&&wcscmp(value,L"API tests passed")==0);
 }
 static bool Valid(unsigned id){return id==42;}
@@ -38,10 +42,17 @@ static int Send(unsigned id,WS){return id==42?0:3;}
 static int One(WS){return 0;}
 static int Kick(WS){stockKicks++;return 0;}
 static int KickReason(WS,WS){stockOffline=true;stockKicks++;return 0;}
-static void* Account(WS name){return name==L"CI Pilot"?&fakeAccount:nullptr;}
+static void* Account(WS name){return (name==L"CI Pilot"||name==L"CI Pilot 2")?&fakeAccount:nullptr;}
 static std::wstring AccountId(void*){return L"fixture-account";}
 static unsigned Online(void*){return stockOffline?0xffffffff:42;}
 static int AccountDir(void*,std::wstring& dir){dir=L"fixture";return 0;}
+static int CharFile(WS name,std::wstring& file){if(name==L"CI Pilot")file=L"pilot";else if(name==L"CI Pilot 2")file=L"pilot2";else return 3;return 0;}
+static int Connection(unsigned id,DWORD* ci){if(id!=42||!ci||ci[0]!=92)return 3;memset(ci,0,92);ci[0]=92;ci[1]=42;ci[5]=fixtureSent;ci[9]=fixtureFailed;return 0;}
+static void PlayerIP(unsigned id,std::wstring& ip){if(id==42)ip=L"192.0.2.42";}
+extern "C" __declspec(dllexport) void __cdecl BridgeFixtureNetworkCounters(unsigned sent,unsigned failed){fixtureSent=sent;fixtureFailed=failed;}
+extern "C" __declspec(dllexport) int __cdecl BridgeHookExtPassed(){return hookExtPassed?1:0;}
+extern "C" __declspec(dllexport) void __cdecl BridgeHookExtReset(){hookExtPassed=false;}
+extern "C" __declspec(dllexport) int __cdecl BridgePingPassed(){return pingPassed?1:0;}
 static int Two(WS,WS){return 0;}
 static int Beam(WS,WS base){
     if(base==L"li06_05_base"||base==L"li01_01_base"){
@@ -89,7 +100,7 @@ extern "C" __declspec(dllexport) FARPROC __cdecl BridgeSmokeResolve(unsigned ord
       F(72,Group);F(69,State);F(80,GetReserved);F(108,SetReserved);F(60,Base);F(81,System);
       F(64,ByShip);F(66,ByName);F(44,NPC);F(178,playerCount);F(179,serverLoad);F(174,npcDisabled);
       F(61,BaseHealth);F(50,Send);F(102,ResetRep);F(85,CharMenu);
-      F(55,Account);F(58,AccountId);F(65,Online);F(57,AccountDir);F(196,acctRoot);
+      F(55,Account);F(63,CharFile);F(68,Connection);F(75,PlayerIP);F(58,AccountId);F(65,Online);F(57,AccountDir);F(196,acctRoot);
       default:return nullptr;
     }
 #undef F
