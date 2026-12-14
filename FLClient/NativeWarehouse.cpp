@@ -9,6 +9,8 @@
 #include <vector>
 #include <algorithm>
 #include <limits>
+#include <cmath>
+#pragma comment(lib,"user32.lib")
 #include <objbase.h>
 #include <wincrypt.h>
 static_assert(sizeof(void*)==4,"x86 only");
@@ -25,6 +27,7 @@ constexpr char buttonName[]="FLC_WarehouseProbe",labelName[]="FLC_WarehouseLabel
 static LONG status=-1;
 static bool fault=false,updatePatched=false,receivePatched=false,maxPatched=false,buyPatched=false;
 static bool fillPatched=false,leftEventPatched=false,sellPatched=false;
+static bool transferFillPatched=false,dealerEventPatched=false;
 static wchar_t logPath[MAX_PATH]={};
 void Log(const char* message){
     if(!logPath[0])return;
@@ -79,6 +82,10 @@ bool ReplaceCall(uintptr_t site,uintptr_t oldTarget,uintptr_t newTarget){
     return ok;
 }
 void Restore(){
+    if(transferFillPatched)ReplaceCall(0x47ff89,reinterpret_cast<uintptr_t>(&TransferDealerFill),0x482a90);
+    transferFillPatched=false;
+    if(dealerEventPatched)ReplaceSlot(dealerTable+0xa8,reinterpret_cast<uintptr_t>(&WarehouseDealerEvent),0x4822a0);
+    dealerEventPatched=false;
     if(fillPatched)ReplaceCall(0x47b365,reinterpret_cast<uintptr_t>(&WarehouseFillHook),0x47d2f0);
     fillPatched=false;
     if(leftEventPatched)ReplaceSlot(inventoryTable+0xa8,reinterpret_cast<uintptr_t>(&WarehouseLeftEvent),0x479d10);
@@ -122,7 +129,16 @@ bool Init(){
     static const unsigned char rowSig[]={0x8b,0x54,0x24,0x08,0x83,0xec,0x10,0x53,0x55,0x56,0x57,0x33,0xff};
     static const unsigned char finishSig[]={0x83,0xec,0x08,0x53,0x55,0x8b,0xe9,0x8a,0x85,0x5c,0x03,0x00,0x00};
     static const unsigned char leftSig[]={0x64,0xa1,0,0,0,0,0x6a,0xff,0x68,0x8a,0xbe,0x5b,0};
-    if(!Match(0x47b365,fillCall,sizeof(fillCall))||!Match(0x482859,sellCall,sizeof(sellCall))||
+    static const unsigned char transferFillCall[]={0xe8,0x02,0x2b,0x00,0x00};
+    static const unsigned char dealerEventSig[]={0x53,0x55,0x56,0x8b,0xf1,0x8b,0x4c,0x24,0x10};
+    static const unsigned char capacitySig[]={0x53,0x8b,0x5c,0x24,0x0c,0x56,0x57,0x8b,0x7c,0x24,0x10};
+    static const unsigned char detailsSig[]={0x64,0xa1,0,0,0,0,0x6a,0xff,0x68,0x78,0xbf,0x5b,0};
+    if(!Match(0x47ff89,transferFillCall,sizeof(transferFillCall))||
+       !Match(0x4822a0,dealerEventSig,sizeof(dealerEventSig))||
+       !Match(0x4c63e0,capacitySig,sizeof(capacitySig))||
+       !Match(0x47ba90,detailsSig,sizeof(detailsSig))||
+       *reinterpret_cast<uintptr_t*>(dealerTable+0xa8)!=0x4822a0||
+       !Match(0x47b365,fillCall,sizeof(fillCall))||!Match(0x482859,sellCall,sizeof(sellCall))||
        !Match(0x47c740,rowSig,sizeof(rowSig))||!Match(0x47f3e0,finishSig,sizeof(finishSig))||
        !Match(0x479d10,leftSig,sizeof(leftSig))||
        *reinterpret_cast<uintptr_t*>(inventoryTable+0xa8)!=0x479d10||
@@ -151,7 +167,12 @@ bool Init(){
     if(!sellPatched||!leftEventPatched||!fillPatched){
         Restore();Log("Warehouse native list hooks failed; original code restored.");return false;
     }
-    Log("FLClient native warehouse list preview active: stock controls, BUY, guarded left pane.");return true;
+    dealerEventPatched=ReplaceSlot(dealerTable+0xa8,0x4822a0,reinterpret_cast<uintptr_t>(&WarehouseDealerEvent));
+    if(dealerEventPatched)transferFillPatched=ReplaceCall(0x47ff89,0x482a90,reinterpret_cast<uintptr_t>(&TransferDealerFill));
+    if(!dealerEventPatched||!transferFillPatched){
+        Restore();Log("Transfer hooks rejected; original code restored.");return false;
+    }
+    Log("FLClient stock warehouse Transfer v0.5 active: F8 toggles native trade/transfer.");return true;
 
 }
 }
