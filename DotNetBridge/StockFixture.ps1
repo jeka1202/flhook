@@ -24,7 +24,7 @@ if($Verify){
     Write-Host 'PASS: encoded FLS1 preserved, timestamp updated, original backup retained'
     exit 0
 }
-[IO.File]::WriteAllBytes($encoded,(Transform ($ascii.GetBytes("[Player]`r`nname = CI Pilot 2`r`ntstamp = 0,0`r`nmoney = 54321`r`n")) $true))
+[IO.File]::WriteAllBytes($encoded,(Transform ($ascii.GetBytes("[Player]`r`nname = CI Pilot 2`r`ntstamp = 0,0`r`nmoney = 54321`r`n[flhook]`r`nold_count = 99`r`n")) $true))
 # Synthetic BINI v1 initialworld.ini with one Group, two entries.
 $strings=$ascii.GetBytes("Group`0nickname`0ids_name`0ci_faction`0")
 $mem=New-Object IO.MemoryStream
