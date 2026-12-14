@@ -63,6 +63,8 @@ bool ReplaceSlot(uintptr_t address,uintptr_t expected,uintptr_t replacement){
 void Restore(){
     if(receivePatched)ReplaceSlot(0x5e6668,reinterpret_cast<uintptr_t>(&ReceiveChat),0x5a6250);
     receivePatched=false;
+    if(inventoryPatched)ReplaceSlot(inventoryTable+0x2c,reinterpret_cast<uintptr_t>(&InventoryUpdate),inventoryUpdate);
+    inventoryPatched=false;
     if(updatePatched)ReplaceSlot(dealerTable+0x2c,reinterpret_cast<uintptr_t>(&DealerUpdate),dealerUpdate);
 
     updatePatched=buttonPatched=false;
