@@ -1,7 +1,7 @@
-name: Warehouse.NET native UI transport
+name: Warehouse.NET v0.2.0 auto-store
 on:
   push:
-    branches: [dotnet-warehouse-ui-v01]
+    branches: [dotnet-warehouse-v02]
     paths:
       - 'DotNetBridge/**'
       - '.github/workflows/dotnet-bridge.yml'
@@ -22,6 +22,6 @@ jobs:
           call DotNetBridge\CI_BUILD.bat
       - uses: actions/upload-artifact@v4
         with:
-          name: Warehouse.NET-v0.1.1-ui-transport-x86
+          name: Warehouse.NET-v0.2.0-auto-store-x86
           path: DotNetBridge/dist/
           if-no-files-found: error
