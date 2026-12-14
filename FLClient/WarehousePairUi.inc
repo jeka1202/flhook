@@ -317,336 +317,87 @@ static void CommitAction(){
     if(!Begin(args,true)){transactionUnknown=true;notice=L"Connection unavailable. Refresh.";}
 }
 
-// Native controls use the same Button/Text factories exercised by the probe.
-// The original inventory and dealer engine data are never overwritten.
-// Only controls under the current window are touched. Old state is restored
-// before the native update. New controls belong to the original UI tree.
-static const char* arrow="Interface\\NeuroNet\\Inventory\\INV_sellarrow.3db";
-static const char* rightArrow="Interface\\NeuroNet\\Inventory\\INV_buyarrow.3db";
-static const char* icons[]={"Interface\\NeuroNet\\Inventory\\commodities.3db","Interface\\NeuroNet\\Inventory\\equipmenticon.3db","Interface\\NeuroNet\\Inventory\\INV_MOUNT_shield.3db","Interface\\NeuroNet\\Inventory\\weaponsicon.3db","Interface\\NeuroNet\\Inventory\\ammo.3db"};
-struct SavedFlag {void* parent;void* child;std::string name;unsigned char flags;};
-static std::vector<SavedFlag> saved;
-static unsigned char& Flags(void* p){return *reinterpret_cast<unsigned char*>(reinterpret_cast<unsigned char*>(p)+0x6c);}
-static bool Prefix(const char* n,const char* prefix){return strncmp(n,prefix,strlen(prefix))==0;}
-static bool Ours(const char* n){return Prefix(n,"FLCW2_");}
-static const char* Name(void* p){return reinterpret_cast<const char*>(p)+0x18;}
-static bool RootType(void* p,uintptr_t type,const char* name){return p&&Read<uintptr_t>(p,0)==type&&Named(p,name);}
-static void RestoreTree(void* parent){
-    if(!parent)return;
-    for(auto i=saved.begin();i!=saved.end();){
-        if(i->parent!=parent){++i;continue;}
-        void* p=Child(parent,i->name.c_str());
-        if(p==i->child)Flags(p)=(Flags(p)&~3)|(i->flags&3);
-        i=saved.erase(i);
-    }
+// Stock mode: preserve ALL original windows, labels, controls, item models,
+// icons, quantities, scrollbars, input handlers, and layout. No factories,
+// visibility writes, synthetic rows, custom labels, or custom buy controls.
+// Server's existing verified automatic purchase-to-warehouse path remains.
+// Slider range and direct purchase interception require the actual PE32 ABI;
+// do NOT write a guessed member or send an alternate purchase from this probe.
+static const char* NativeName(void* p){return reinterpret_cast<const char*>(p)+0x18;}
+static bool NativeVisible(void* p){return p&&(Read<unsigned char>(p,0x6c)&3)==3;}
+static bool NativeDealer(void* p){
+    return p&&Read<uintptr_t>(p,0)==dealerTable&&Named(p,"NN_Dealer");
 }
-static void HideVanilla(void* parent){
-    if(!parent)return;
-    void* child=Read<void*>(parent,0x0c);
-    for(unsigned i=0;child&&i<256;i++){
-        if(Read<void*>(child,4)!=parent)break;
-        const char* n=Name(child);
-        // Window closing/navigation remain native. All item/quantity widgets
-        // and the old controls for trading are suppressed in warehouse mode.
-        bool close=Prefix(n,"Inventory_Close")||Prefix(n,"Dealer_Close")||Prefix(n,"Close");
-        if(!Ours(n)&&!close&&(Flags(child)&3)){
-            SavedFlag f;f.parent=parent;f.child=child;f.name=std::string(n,strnlen_s(n,64));f.flags=Flags(child);
-            saved.push_back(f);Flags(child)&=~3;
-        }
+static void* lastDealer=nullptr;
+static ULONGLONG lastSeen=0;
+static unsigned lastSel=0xffffffffu,lastArch=0;
+static void RecordControl(void* p,unsigned depth,unsigned& budget){
+    if(!p||!budget||depth>7)return;
+    --budget;
+    char name[65]={};const char* src=NativeName(p);
+    for(unsigned i=0;i<64&&src[i];i++){unsigned char ch=src[i];name[i]=(ch>=32&&ch<127)?(char)ch:'?';}
+    Vec pos=Read<Vec>(p,0xa8);
+    char line[256]={};
+    sprintf_s(line,"stock-control depth=%u name=%s vt=%08x flags=%02x pos=(%.4f,%.4f,%.4f)",
+       depth,name,(unsigned)Read<uintptr_t>(p,0),Read<unsigned char>(p,0x6c),pos.x,pos.y,pos.z);
+    Log(line);
+    void* child=Read<void*>(p,0x0c);
+    for(unsigned i=0;child&&budget&&i<256;i++){
+        if(Read<void*>(child,4)!=p)break;
+        RecordControl(child,depth+1,budget);
         void* next=Read<void*>(child,8);if(next==child)break;child=next;
     }
 }
-static void SetOwnVisible(void* parent,bool visible){
-    if(!parent)return;
-    void* p=Read<void*>(parent,0x0c);
-    for(unsigned i=0;p&&i<256;i++){
-        if(Read<void*>(p,4)!=parent)break;
-        if(Ours(Name(p))){if(visible)Flags(p)|=3;else Flags(p)&=~3;}
-        void* next=Read<void*>(p,8);if(next==p)break;p=next;
+static void ObserveStockDealer(void* self){
+    if(!NativeDealer(self)||!NativeVisible(self)){
+        if(lastDealer==self){lastDealer=nullptr;lastSel=0xffffffffu;lastArch=0;}
+        return;
     }
-}
-static void* Label(void* parent,const char* name,float x,float y,float width,const std::wstring& value){
-    void* t=Child(parent,name);
-    if(!t){
-        Vec pos={x,y,-1.0f};
-        t=reinterpret_cast<TextFactory>(0x5a0e30)(parent,name,"ItemName",pos,nullptr,width,0.045f,1.0f,0,1,0,true);
-    }
-    if(!t||!SetText(t,value.c_str()))throw 1;
-    return t;
-}
-static void Button(void* parent,const char* name,float x,float y,const char* model){
-    if(Child(parent,name))return;
-    Vec pos={x,y,-1.0f},size={0.05f,0.024f,0};
-    void* b=reinterpret_cast<ButtonFactory>(0x5a0c90)(parent,name,model,nullptr,"ui_select_item",nullptr,pos,nullptr,size,false,false,false,false,0,0,0);
-    if(!b||Read<uintptr_t>(b,0)!=buttonTable||Read<void*>(b,4)!=parent)throw 2;
-}
-// Layout measured in the reference 800x600 client area (26px title bar
-// excluded). Factory coordinates are LOCAL to the native parent, not global.
-// From the live screenshots: dealer origin ~(185,188); independent inventory
-// origin ~(403,275); scale ~340px per native unit on both axes.
-// These are reference-space coordinates, not actual desktop mouse pixels.
-struct NativeLayout {
-    float ox,oy,scale;
-    float X(float x) const {return (x-ox)/scale;}
-    float Y(float y) const {return (oy-y)/scale;}
-    float W(float w) const {return w/scale;}
-};
-static const NativeLayout dealerLayout={185.0f,188.0f,340.0f};
-static const NativeLayout inventoryLayout={403.0f,275.0f,340.0f};
-static void LayoutText(void* root,const NativeLayout& l,const char* id,float x,float y,float width,const std::wstring& text){
-    Label(root,id,l.X(x),l.Y(y),l.W(width),text);
-}
-static void LayoutButton(void* root,const NativeLayout& l,const char* id,float x,float y,const char* model){
-    Button(root,id,l.X(x),l.Y(y),model);
-}
-static void LayoutControl(void* root,const NativeLayout& l,const char* id,float x,float y,float width,const std::wstring& text,const char* model){
-    char label[64];sprintf_s(label,"%sT",id);
-    LayoutButton(root,l,id,x,y,model);
-    LayoutText(root,l,label,x+12.0f,y+3.0f,width-12.0f,text);
-}
-static void DrawCategory(void* root,const NativeLayout& l,int i,float x,float y,float width,const wchar_t* caption){
-    char id[32];sprintf_s(id,"FLCW2_cat%d",i);
-    LayoutControl(root,l,id,x,y,width,(i==category?L"> ":L"")+std::wstring(caption),icons[i]);
-}
-static std::wstring ActionLabel(){
-    return chosenSide<0?L"Confirm":context==1?(chosenSide?L"BUY":L"SELL"):(chosenSide?L"LOAD":L"STORE");
-}
-static std::wstring QuantityLabel(){
-    std::wstring q=L"Qty "+std::to_wstring(amount);
-    if(context==1&&chosenSide>=0&&chosenRow>=0&&Limit()>0)
-        q+=L" | $"+std::to_wstring((long long)quote.row.price*amount);
-    return q;
-}
-static void DrawPane(void* root,const NativeLayout& l,int side,float left,float right,float headY,float rowY,float rowStep,float pageY){
-    Pane& t=shown.sides[side];
-    char id[32];sprintf_s(id,"FLCW2_head%d",side);
-    LayoutText(root,l,id,left,headY,right-left,context==1?(side?L"DEALER":L"WAREHOUSE"):(side?L"WAREHOUSE":L"SHIP CARGO"));
-    for(int i=0;i<5;i++){
-        const float y=rowY+i*rowStep;
-        char key[32],label[32],detail[32];
-        sprintf_s(key,"FLCW2_row%d%d",side,i);
-        sprintf_s(label,"FLCW2_val%d%d",side,i);
-        sprintf_s(detail,"FLCW2_detail%d%d",side,i);
-        bool available=shown.valid&&i<(int)t.rows.size();
-        LayoutButton(root,l,key,left+11.0f,y,rightArrow);
-        std::wstring name,info;
-        if(available){
-            const Row& r=t.rows[i];
-            name=(chosenSide==side&&chosenRow==i?L"> ":L"")+Short(r.name,24);
-            if(context==1){
-                info=(side?L"Can buy: ":L"Stock: ")+std::to_wstring(r.qty);
-                info+=r.price?L"  $"+std::to_wstring(r.price):L"  N/A";
-            }else info=L"Quantity: "+std::to_wstring(r.qty);
-        }else if(i==0&&shown.valid)name=L"(empty)";
-        LayoutText(root,l,label,left+24.0f,y-5.0f,right-left-28.0f,name);
-        LayoutText(root,l,detail,left+24.0f,y+8.0f,right-left-28.0f,info);
-    }
-    char prev[32],next[32],pg[32];sprintf_s(prev,"FLCW2_prev%d",side);sprintf_s(next,"FLCW2_next%d",side);sprintf_s(pg,"FLCW2_page%d",side);
-    LayoutButton(root,l,prev,left+15.0f,pageY,arrow);
-    LayoutButton(root,l,next,right-15.0f,pageY,rightArrow);
-    LayoutText(root,l,pg,left+30.0f,pageY+3.0f,right-left-60.0f,L"Page "+std::to_wstring(pages2[side])+(t.more?L" +":L""));
-}
-static void RenderDealer(void* root){
-    const auto& l=dealerLayout;
-    // IMPORTANT: the right-hand merchant remains the real NN_Dealer list.
-    // Never draw a replacement list over its model, icons, names or scrollbar.
-    DrawPane(root,l,0,31,260,123,178,34,365);
-    LayoutText(root,l,"FLCW2_cash",31,140,229,L"Credits $"+std::to_wstring(shown.cash));
-    LayoutText(root,l,"FLCW2_title",300,119,200,L"WAREHOUSE TRADE");
-    LayoutText(root,l,"FLCW2_base",300,136,200,Short(shown.baseName,25));
-    // Categories here apply only to warehouse stock, not the native merchant.
-    DrawCategory(root,l,0,312,161,93,L"Goods");
-    DrawCategory(root,l,1,412,161,93,L"Internal");
-    DrawCategory(root,l,2,312,188,93,L"External");
-    DrawCategory(root,l,3,412,188,93,L"Weapons");
-    DrawCategory(root,l,4,312,215,180,L"Ammo");
-    std::wstring caption=quote.valid?Short(quote.row.name,26)+L" / "+std::to_wstring(Limit())+L" max":L"Select item in native dealer";
-    LayoutText(root,l,"FLCW2_selected",300,237,200,caption);
-    LayoutText(root,l,"FLCW2_quantity",300,252,200,QuantityLabel());
-    LayoutControl(root,l,"FLCW2_minus",312,273,90,L"- Qty",arrow);
-    LayoutControl(root,l,"FLCW2_plus",412,273,90,L"+ Qty",rightArrow);
-    LayoutControl(root,l,"FLCW2_step",312,299,90,L"Step "+std::to_wstring(steps[stepIndex]),arrow);
-    LayoutControl(root,l,"FLCW2_max",412,299,90,L"MAX",rightArrow);
-    LayoutControl(root,l,"FLCW2_action",312,326,190,ActionLabel(),rightArrow);
-    LayoutControl(root,l,"FLCW2_refresh",312,350,190,L"Refresh",arrow);
-    LayoutText(root,l,"FLCW2_status",299,376,202,Short(notice,32));
-}
-static void RenderInventory(void* root){
-    const auto& l=inventoryLayout;
-    // The standalone inventory uses ONE central frame, not the dealer
-    // origin. Split the interior into two columns without a lower overlay.
-    LayoutText(root,l,"FLCW2_title",171,107,458,L"WAREHOUSE | "+Short(shown.baseName,25));
-    LayoutText(root,l,"FLCW2_cash",171,123,458,L"Credits $"+std::to_wstring(shown.cash));
-    const wchar_t* brief[]={L"Goods",L"Int.",L"Ext.",L"Guns",L"Ammo"};
-    for(int i=0;i<5;i++)DrawCategory(root,l,i,164+i*99.0f,143,91,brief[i]);
-    DrawPane(root,l,0,160,393,166,191,29,338);
-    DrawPane(root,l,1,411,644,166,191,29,338);
-    LayoutControl(root,l,"FLCW2_minus",164,360,77,L"- Qty",arrow);
-    LayoutControl(root,l,"FLCW2_plus",245,360,77,L"+ Qty",rightArrow);
-    LayoutControl(root,l,"FLCW2_step",326,360,77,L"Step "+std::to_wstring(steps[stepIndex]),arrow);
-    LayoutControl(root,l,"FLCW2_max",407,360,69,L"MAX",rightArrow);
-    LayoutControl(root,l,"FLCW2_action",480,360,78,ActionLabel(),rightArrow);
-    LayoutControl(root,l,"FLCW2_refresh",564,360,80,L"Refresh",arrow);
-    LayoutText(root,l,"FLCW2_quantity",260,382,378,QuantityLabel()+L" | Free hold "+shown.hold);
-    LayoutText(root,l,"FLCW2_status",159,403,484,Short(notice,78));
-}
-// Only named native widgets with a known role are suppressed in dealer
-// mode. The merchant row widgets and scroll controls are never hidden.
-static bool CentralTradeControl(const char* n){
-    return !strcmp(n,"BuySellTradeButton")||!strcmp(n,"BuyArrow")||
-      !strcmp(n,"SellArrow")||!strcmp(n,"QuantityEdit")||
-      !strcmp(n,"QuantitySlider")||!strcmp(n,"InfoCard_Info");
-}
-static void HideNamedDealerControls(void* parent,unsigned depth=0){
-    if(!parent||depth>6)return;
-    void* p=Read<void*>(parent,0x0c);
-    for(unsigned i=0;p&&i<256;i++){
-        if(Read<void*>(p,4)!=parent)break;
-        const char* n=Name(p);
-        if(CentralTradeControl(n)&&(Flags(p)&3)){
-            SavedFlag f;f.parent=parent;f.child=p;f.name=std::string(n,strnlen_s(n,64));f.flags=Flags(p);
-            saved.push_back(f);Flags(p)&=~3;
+    ULONGLONG now=GetTickCount64();
+    bool fresh=lastDealer!=self||now-lastSeen>1500;
+    lastDealer=self;lastSeen=now;
+    unsigned sel=Read<unsigned>(self,0x3a4),candidate=0;
+    void* item=Read<void*>(self,0x4f4);
+    if(sel!=0xffffffffu&&item)candidate=Read<unsigned>(item,4);
+    if(fresh||sel!=lastSel||candidate!=lastArch){
+        char line[160]={};
+        sprintf_s(line,"stock-selection index=%u candidate=%u (not a validated good ID)",sel,candidate);
+        Log(line);lastSel=sel;lastArch=candidate;
+        unsigned budget=360;RecordControl(self,0,budget);
+        void* inv=Read<void*>(self,0x974);
+        if(inv&&Read<uintptr_t>(inv,0)==inventoryTable&&Read<void*>(inv,0x360)==self){
+            Log("stock linked inventory");budget=180;RecordControl(inv,0,budget);
         }
-        // Do not walk the paired ship pane here.
-        if(!Ours(n)&&Read<uintptr_t>(p,0)!=inventoryTable)HideNamedDealerControls(p,depth+1);
-        void* next=Read<void*>(p,8);if(next==p)break;p=next;
     }
-}
-static void RestoreNamedDealerControls(void* parent,unsigned depth=0){
-    if(!parent||depth>6)return;
-    RestoreTree(parent);
-    void* p=Read<void*>(parent,0x0c);
-    for(unsigned i=0;p&&i<256;i++){
-        if(Read<void*>(p,4)!=parent)break;
-        if(!Ours(Name(p))&&Read<uintptr_t>(p,0)!=inventoryTable)RestoreNamedDealerControls(p,depth+1);
-        void* next=Read<void*>(p,8);if(next==p)break;p=next;
-    }
-}
-static void ObserveMerchant(void* root){
-    if(!nativeClickPending||busyRequest||GetTickCount64()<nextRequest)return;
-    nativeClickPending=false;
-    unsigned sel=Read<unsigned>(root,0x3a4);
-    void* selectedItem=Read<void*>(root,0x4f4);
-    unsigned candidate=sel!=0xffffffffu&&selectedItem?Read<unsigned>(selectedItem,4):0;
-    char line[160];sprintf_s(line,"Native dealer selection: index=%u candidate=%u",sel,candidate);Log(line);
-    // This cached field is a candidate, not a proven archetype mapping.
-    // Only an exact server quote and visible item confirmation authorize BUY.
-    if(!candidate){notice=L"Native selection unavailable";return;}
-    previousNativeArch=candidate;chosenSide=1;chosenRow=0;
-    if(!RequestQuote(1,candidate))notice=L"Select item again";
-}
-static void RenderPair(void* root){
-    if(!uiReady)return;
-    if(context==1)RenderDealer(root);else RenderInventory(root);
-    SetOwnVisible(root,true);
-}
-static void Leave(void* root){
-    if(root){if(context==1)RestoreNamedDealerControls(root);else RestoreTree(root);SetOwnVisible(root,false);}
-    if(root==ownerRoot){CloseRequest();Invalidate();uiReady=false;needRefresh=false;ownerRoot=nullptr;}
-}
-static void UpdatePair(void* root,int type){
-    if(!IsVisible(root)){Leave(root);return;}
-    if(type==2&&Read<void*>(root,0x360)!=nullptr)return;
-    if(ownerRoot!=root||context!=type){
-        // Do not dereference previously destroyed windows. Restore flags only
-        // through callbacks on the current live tree.
-        saved.clear();CloseRequest();Invalidate();incomingPair=Pair();shown=Pair();nativeClickPending=false;previousNativeArch=0;
-        ownerRoot=root;context=type;category=0;pages2[0]=pages2[1]=1;uiReady=false;
-        needRefresh=true;nextRequest=GetTickCount64()+150;
-        Log(type==1?"Warehouse trade pair requested.":"Warehouse inventory pair requested.");
-    }
-    ProcessPair();
-    if(!uiReady){SetOwnVisible(root,false);return;}
-    // Keep the linked dealer inventory hidden while the paired view owns the
-    // original dealer. Verify reciprocal linkage before touching it.
-    void* linked=nullptr;
-    if(type==1){
-        linked=Read<void*>(root,0x974);
-        if(!RootType(linked,inventoryTable,"NN_Inventory")||Read<void*>(linked,0x360)!=root){uiReady=false;Invalidate();SetOwnVisible(root,false);return;}
-    }
-    if(type==1)ObserveMerchant(root);
-    RenderPair(root);
-    if(type==1){HideNamedDealerControls(root);if(linked)HideVanilla(linked);}
-    else HideVanilla(root);
-}
-static void BeforeUpdate(void* root,int type){
-    if(type==1)RestoreNamedDealerControls(root);else RestoreTree(root);
-    if(type==1){
-        void* linked=Read<void*>(root,0x974);
-        if(RootType(linked,inventoryTable,"NN_Inventory")&&Read<void*>(linked,0x360)==root)RestoreTree(linked);
-    }
-}
-static void AfterUpdate(void* root,int type){
-    if(fault)return;
-    try{UpdatePair(root,type);}catch(...){fault=true;Leave(root);Log("Warehouse native UI construction failed.");}
 }
 void __fastcall DealerUpdate(void* self,void*){
-    __try{BeforeUpdate(self,1);}__except(EXCEPTION_EXECUTE_HANDLER){fault=true;}
     reinterpret_cast<Method>(dealerUpdate)(self);
-    __try{AfterUpdate(self,1);}__except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Warehouse dealer UI fault.");}
+    if(fault)return;
+    __try{ObserveStockDealer(self);}
+    __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock trace disabled after exception; UI untouched.");}
 }
 void __fastcall InventoryUpdate(void* self,void*){
-    __try{BeforeUpdate(self,2);}__except(EXCEPTION_EXECUTE_HANDLER){fault=true;}
     reinterpret_cast<Method>(inventoryUpdate)(self);
-    __try{AfterUpdate(self,2);}__except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Warehouse inventory UI fault.");}
 }
-static bool HandleButton(void* self){
-    if(!self||Read<uintptr_t>(self,0)!=buttonTable)return false;
-    const char* n=Name(self);void* parent=Read<void*>(self,4);
-    if(!Ours(n)){
-        if(!uiReady||!ownerRoot||fault)return false;
-        void* p=parent;bool onRoot=false,onLinked=false;
-        for(unsigned depth=0;p&&depth<8;depth++){
-            if(context==1&&p==Read<void*>(ownerRoot,0x974)){onLinked=true;break;}
-            if(p==ownerRoot){onRoot=true;break;}
-            p=Read<void*>(p,4);
+static void ObserveStockClick(void* self){
+    if(!self||Read<uintptr_t>(self,0)!=buttonTable)return;
+    void* p=Read<void*>(self,4);
+    for(unsigned depth=0;p&&depth<8;depth++){
+        if(NativeDealer(p)){
+            char line[160]={};
+            sprintf_s(line,"stock-click name=%.64s selection=%u",NativeName(self),Read<unsigned>(p,0x3a4));
+            Log(line);return;
         }
-        if(!onRoot&&!onLinked)return false;
-        if(Prefix(n,"Inventory_Close")||Prefix(n,"Dealer_Close")||Prefix(n,"Close"))return false;
-        if(context!=1||onLinked)return true;
-        if(CentralTradeControl(n)){
-            // The old native transaction is not sent. The explicit warehouse
-            // confirmation uses the displayed server quote and quantity.
-            notice=L"Use warehouse confirmation";return true;
-        }
-        if(Prefix(n,"ItemButton")){
-            if(busyRequest)return true;
-            ClearSelection();nativeClickPending=true;
-            char line[100];sprintf_s(line,"Original merchant click: %.64s",n);Log(line);
-        }
-        return false; // All native merchant list/filter/scroll input survives.
+        void* next=Read<void*>(p,4);if(next==p)break;p=next;
     }
-    if(fault||parent!=ownerRoot||!uiReady||!IsVisible(parent))return true;
-    if(busyRequest)return true;
-    if(!strcmp(n,"FLCW2_refresh")){needRefresh=true;return true;}
-    if(!strncmp(n,"FLCW2_cat",9)&&n[9]>='0'&&n[9]<='4'&&!n[10]){
-        category=n[9]-'0';pages2[0]=pages2[1]=1;needRefresh=true;Invalidate();return true;
-    }
-    if(!strncmp(n,"FLCW2_row",9)&&n[9]>='0'&&n[9]<='1'&&n[10]>='0'&&n[10]<='4'&&!n[11]){
-        int s=n[9]-'0',i=n[10]-'0';
-        if(shown.valid&&i<(int)shown.sides[s].rows.size()){
-            if(context==1){
-                if(s==0){nativeClickPending=false;chosenSide=0;chosenRow=i;RequestQuote(0,shown.sides[0].rows[i].arch);}
-            }else{chosenSide=s;chosenRow=i;amount=1;}
-        }
-        return true;
-    }
-    if((Prefix(n,"FLCW2_prev")||Prefix(n,"FLCW2_next"))&&(n[10]=='0'||n[10]=='1')&&!n[11]){
-        int s=n[10]-'0';bool next=Prefix(n,"FLCW2_next");
-        if(shown.valid&&(next?shown.sides[s].more&&pages2[s]<100000:pages2[s]>1)){pages2[s]+=next?1:-1;Invalidate();needRefresh=true;}
-        return true;
-    }
-    if(!strcmp(n,"FLCW2_step"))stepIndex=(stepIndex+1)%5;
-    else if(!strcmp(n,"FLCW2_minus"))amount=(int)(std::max<long long>)(1,(long long)amount-steps[stepIndex]);
-    else if(!strcmp(n,"FLCW2_plus"))amount=(int)(std::max<long long>)(1,(std::min<long long>)(Limit(),(long long)amount+steps[stepIndex]));
-    else if(!strcmp(n,"FLCW2_max"))amount=(int)(std::max<long long>)(1,Limit());
-    else if(!strcmp(n,"FLCW2_action"))CommitAction();
-    return true;
 }
 void __fastcall ButtonExecute(void* self,void*){
-    bool handled=false;
-    __try{handled=HandleButton(self);}__except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Warehouse button fault.");return;}
-    if(!handled)reinterpret_cast<Method>(buttonExecute)(self);
+    if(!fault){
+        __try{ObserveStockClick(self);}
+        __except(EXCEPTION_EXECUTE_HANDLER){fault=true;Log("Stock click trace disabled after exception.");}
+    }
+    // Always call the exact original method; never swallow or redirect a click.
+    reinterpret_cast<Method>(buttonExecute)(self);
 }
 static int PairTest(){
     const std::wstring id=L"0123456789abcdef0123456789abcdef",p=L"WH2|"+id+L"|";
