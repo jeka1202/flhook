@@ -1,7 +1,7 @@
-name: FLClient.NET native warehouse v0.3
+name: FLClient.NET native pane audit v0.3.1
 on:
   push:
-    branches: [dotnet-warehouse-v03]
+    branches: [dotnet-warehouse-native-panes]
     paths:
       - 'FLClient/**'
       - '.github/workflows/flclient-warehouse.yml'
@@ -33,9 +33,9 @@ jobs:
           copy /Y REMOVE_WAREHOUSE.bat dist\ || exit /b 1
           copy /Y README.md dist\ || exit /b 1
           copy /Y NativeWarehouse.cpp dist\ || exit /b 1
-          copy /Y WarehouseUi.inc dist\ || exit /b 1
+          copy /Y WarehousePaneAudit.inc dist\ || exit /b 1
       - uses: actions/upload-artifact@v4
         with:
-          name: FLClient.NET-warehouse-v0.3-x86
+          name: FLClient.NET-native-pane-audit-v0.3.1-x86
           path: FLClient/dist/
           if-no-files-found: error
