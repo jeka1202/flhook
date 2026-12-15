@@ -1,7 +1,7 @@
-name: FLClient.NET Warehouse native paired UI
+name: FLClient.NET Warehouse v0.5.1 bidirectional transfer
 on:
   push:
-    branches: [dotnet-warehouse-native-ui-next]
+    branches: [dotnet-warehouse-native-ui-next, dotnet-warehouse-transfer-bidirectional]
     paths:
       - 'FLClient/**'
       - '.github/workflows/flclient-warehouse.yml'
@@ -36,6 +36,6 @@ jobs:
           copy /Y WarehousePairUi.inc dist\ || exit /b 1
       - uses: actions/upload-artifact@v4
         with:
-          name: FLClient.NET-warehouse-paired-ui-x86
+          name: FLClient.NET-warehouse-v0.5.1-x86
           path: FLClient/dist/
           if-no-files-found: error
