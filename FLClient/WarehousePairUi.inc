@@ -140,12 +140,12 @@ struct StockKey {
     void* dealer=nullptr;
     unsigned good=0,arch=0,baseId=0;
     int price=0,cash=0;
-    bool withdraw=false,deposit=false;
+    bool withdraw=false,deposit=false,sale=false;
     bool Transfer() const {return withdraw||deposit;}
-    const wchar_t* Mode() const {return deposit?L"cargo":withdraw?L"local":L"shop";}
-    bool Valid() const {return dealer&&good&&arch&&baseId&&(Transfer()?price==0:price>0)&&!(withdraw&&deposit)&&cash>=0;}
+    const wchar_t* Mode() const {return sale?L"sell":deposit?L"cargo":withdraw?L"local":L"shop";}
+    bool Valid() const {return dealer&&good&&arch&&baseId&&(Transfer()?price==0:price>0)&&((int)withdraw+(int)deposit+(int)sale<=1)&&cash>=0;}
     bool operator==(const StockKey& b) const {
-        return dealer==b.dealer&&good==b.good&&arch==b.arch&&baseId==b.baseId&&price==b.price&&cash==b.cash&&withdraw==b.withdraw&&deposit==b.deposit;
+        return dealer==b.dealer&&good==b.good&&arch==b.arch&&baseId==b.baseId&&price==b.price&&cash==b.cash&&withdraw==b.withdraw&&deposit==b.deposit&&sale==b.sale;
     }
 };
 struct StockQuote {
@@ -221,6 +221,12 @@ static unsigned transferArch=0,transferScroll=0,transferAmount=1;
 static unsigned transferVisible[5]={},cargoVisible[5]={};
 static unsigned cargoScroll=0;
 static bool transferDeposit=false;
+static void* saleRoot=nullptr;
+static unsigned saleArch=0,saleVisible[5]={};
+static void PaintSale(void* self);
+static void CancelSale(void* self);
+static void ChooseSale(void* self,unsigned arch);
+static void ClearNativeSelection(void* self);
 static std::wstring transferError;
 static void RestoreTransferWelcome(void* self);
 static void ChooseTransfer(unsigned arch,bool deposit);
@@ -234,6 +240,11 @@ static bool IsTransfer(void* self){
            Read<unsigned>(self,0x978)==1&&(Read<unsigned char>(self,0x6c)&1)!=0;
 }
 
+static bool SaleActive(void* self){
+    return saleArch&&self&&self==saleRoot&&!IsTransfer(self)&&
+           Read<uintptr_t>(self,0)==dealerTable&&Read<unsigned>(self,0x978)==1&&
+           (Read<unsigned char>(self,0x6c)&1)!=0;
+}
 // Read-only warehouse data adapter. A complete sequence of server pages is
 // committed atomically. The display never becomes an actual cargo list.
 struct WarehousePages {
@@ -285,6 +296,8 @@ static void ResetView(void* dealer,unsigned baseId){
     stockView=WarehousePages();stockView.base=baseId;viewOwner=dealer;stockScroll=0;
     cargoView=WarehousePages();cargoView.mode=L"cargo";cargoView.base=baseId;cargoScroll=0;
     transferArch=0;transferDeposit=false;transferMaximum=0;
+    saleRoot=nullptr;saleArch=0;
+    for(auto& a:saleVisible)a=0;
     for(auto& a:cargoVisible)a=0;
 }
 static void RetryView(){
@@ -329,7 +342,7 @@ static bool StockMode(void* p){
 }
 static StockKey MakeKey(void* p,unsigned good){
     StockKey k;
-    if(!good||!StockMode(p)||IsTransfer(p))return k;
+    if(!good||!StockMode(p)||IsTransfer(p)||SaleActive(p))return k;
     void* linked=Read<void*>(p,0x974);
     if(!linked||Read<uintptr_t>(linked,0)!=inventoryTable||Read<void*>(linked,0x360)!=p)return k;
     HMODULE common=GetModuleHandleW(L"common.dll");
@@ -345,7 +358,9 @@ static StockKey MakeKey(void* p,unsigned good){
 static int QuotedLimit(const StockQuote& q,const StockKey& k,ULONGLONG now){
     if(!q.valid||!k.Valid()||!(q.key==k)||q.token.empty()||now-q.when>=105000)return 0;
     long long limit=(std::min<long long>)(q.limit,q.qty);
-    return (int)(k.Transfer()?limit:(std::min<long long>)(limit,k.cash/k.price));
+    if(k.Transfer())return (int)limit;
+    if(k.sale)return (int)(std::min<long long>)(limit,(2147483647LL-k.cash)/k.price);
+    return (int)(std::min<long long>)(limit,k.cash/k.price);
 }
 static void DropOffer(){offer=StockQuote();lastReportedMax=-1;}
 static void DropOfferForList(){DropOffer();}
@@ -365,7 +380,7 @@ static bool ParseStock(const std::vector<std::wstring>& a){
         bool wasAction=actionRequest;
         std::wstring reply=Decode(a[3]);
         LogReply(wasAction?L"Warehouse action result: ":L"Stock quote rejected: ",reply);
-        if(wasAction||requested.Transfer()){
+        if(wasAction||requested.Transfer()||requested.sale){
             transferError=a[2]==L"ERROR"?reply:L"";
             if(transferError==L"Invalid warehouse UI request"&&requested.withdraw)
                 transferError=L"Update server Warehouse plugin to v0.5.2.";
@@ -390,13 +405,13 @@ static bool ParseStock(const std::vector<std::wstring>& a){
            !Num(a[3],0,idx)||!Num(a[4],0xffffffffLL,arch)||arch!=requested.arch||
            !Num(a[5],(std::numeric_limits<long long>::max)(),qty)||qty<=0||
            !Num(a[6],2147483647LL,price)||price!=requested.price)return false;
-        if(!requested.Transfer()&&(qty>offer.limit||qty>requested.cash/requested.price))return false;
+        if(!requested.Transfer()&&!requested.sale&&(qty>offer.limit||qty>requested.cash/requested.price))return false;
         offer.qty=qty;offer.row=true;return true;
     }
     if(a[2]==L"END"){
         if(a.size()!=4||!offer.begun||!offer.row||!Num(a[3],1,n)||n!=1)return false;
         offer.valid=true;offer.when=GetTickCount64();
-        if(requested.Transfer())transferError.clear();
+        if(requested.Transfer()||requested.sale)transferError.clear();
         LogKey("Stock quote accepted",offer.key,QuotedLimit(offer,offer.key,offer.when));
         CloseRequest();return true;
     }
@@ -422,7 +437,7 @@ static void ProcessStock(){
     }
 }
 static void ScheduleStock(){
-    if(!wanted.Valid()||(!wanted.Transfer()&&wanted.cash<wanted.price)||busyRequest||uncertain||GetTickCount64()<nextSend)return;
+    if(!wanted.Valid()||(!wanted.Transfer()&&!wanted.sale&&wanted.cash<wanted.price)||busyRequest||uncertain||GetTickCount64()<nextSend)return;
     if(QuotedLimit(offer,wanted,GetTickCount64())>0)return;
     DropOffer();requested=wanted;nextSend=GetTickCount64()+250;
     std::wstring query=requested.withdraw?L"loadquote ":std::wstring(L"select ")+requested.Mode()+L" ";
@@ -457,7 +472,7 @@ static bool TargetPurchase(void* inv){
 // For a targeted purchase NEVER call the original routine after sending (or
 // failing to send) WH2: it would debit cash/add cargo a second time.
 static bool RoutePurchase(void* inv,unsigned n){
-    if(inv&&Read<uintptr_t>(inv,0)==inventoryTable&&IsTransfer(Read<void*>(inv,0x360))){Log("Native purchase suppressed in Transfer mode.");return true;}
+    if(inv&&Read<uintptr_t>(inv,0)==inventoryTable&&(IsTransfer(Read<void*>(inv,0x360))||SaleActive(Read<void*>(inv,0x360)))){Log("Native purchase suppressed during warehouse transfer/sale.");return true;}
     if(!TargetPurchase(inv))return false;
     if(fault||busyRequest||uncertain||!n){Log("Stock buy blocked: no fresh authorization or action pending.");return true;}
     void* p=Read<void*>(inv,0x360);
@@ -484,6 +499,7 @@ static void BeforeStock(void* self){
     RestoreTransferWelcome(self);
     if((Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1){
         if(transferRoot==self){transferKeyArmed=false;transferInput.Reset();}
+        if(saleRoot==self)CancelSale(self);
         if(transferMode&&transferRoot==self){
             if(Read<unsigned>(self,0x978)==1)RestoreTransferAppearance(self);
             transferMode=false;transferArch=0;transferMaximum=0;
@@ -504,11 +520,12 @@ static void BeforeStock(void* self){
     lastDealerTick=now;
     UpdateTransferMode(self);
     wanted=StockKey();updatingDealer=self;
-    if(IsTransfer(self))PrepareTransfer(self);
+    if(IsTransfer(self)||SaleActive(self))PrepareTransfer(self);
 }
 static void AfterStock(){
     updatingDealer=nullptr;
     if(IsTransfer(previousDealer))PaintTransfer(previousDealer);
+    else if(SaleActive(previousDealer))PaintSale(previousDealer);
     if(ScheduleView())return;
     if(!wanted.Valid()){if(!busyRequest)DropOffer();return;}
     ScheduleStock();
@@ -563,19 +580,27 @@ static void PaintWarehouse(void* self){
     bool same=stockView.ready&&dealer==viewOwner&&stockView.base==*reinterpret_cast<const unsigned*>(0x66873c);
     unsigned total=same?(unsigned)stockView.loaded.size():0;
     stockScroll=(std::min)(stockScroll,total>5?total-5:0);
-    // These are display-only indices. Never cache a warehouse row as cargo.
-    WriteUi<unsigned>(self,0x3a4,0xffffffffu);
+    // The highlight belongs only to this renderer. Clear the synthetic
+    // selection before handing the control back to the game.
+    unsigned chosen=0xffffffffu;
+    if(SaleActive(dealer))for(unsigned i=stockScroll;i<total&&i<stockScroll+5;++i)
+        if(stockView.loaded[i].arch==saleArch)chosen=i;
+    WriteUi<unsigned>(self,0x3a4,chosen);
     WriteUi<unsigned>(self,0x3cc,0xffffffffu);
     WriteUi<void*>(self,0x4f4,nullptr);
     WriteUi<unsigned>(self,0x3c4,stockScroll);
     unsigned index=stockScroll;
+    for(auto& arch:saleVisible)arch=0;
     auto row=reinterpret_cast<NativeRow>(0x47c740);
     for(unsigned i=stockScroll;i<total&&i<stockScroll+5;++i){
         const Row& r=stockView.loaded[i];
         int count=(int)(std::min<long long>)(r.qty,2147483647LL);
+        unsigned before=index;
         row(self,&index,r.arch,4,count,r.price,0,0,0,0,1,0,0,0);
+        if(index==before+1&&before-stockScroll<5)saleVisible[before-stockScroll]=r.arch;
     }
     reinterpret_cast<NativeFinish>(0x47f3e0)(self,index);
+    ClearNativeSelection(self);
     WriteUi<unsigned>(self,0x3c8,total);
     void* scroll=Read<void*>(self,0x3d0);
     ControlOp(scroll,0x37,0,total?total-1:0);
@@ -677,11 +702,20 @@ static bool LeftEvent(void* self,int op,unsigned sender,unsigned value,int* resu
         if(!painting)stockScroll=value;
         *result=1;return true;
     }
-    // Selection and all left-side actions are explicitly disabled in this
-    // preview. The stock event handler would otherwise resolve actual cargo.
+    // Stock rows contain warehouse items, never actual cargo records.
     if(op==0x1a||op==0x26){
         if(sender&&sender==(unsigned)Read<void*>(self,0x4d8))return false;
-        *result=1;return true;
+        *result=1;
+        if(painting||transferPainting||fault)return true;
+        for(unsigned i=0;i<5;++i){
+            if(sender&&(sender==(unsigned)Read<void*>(self,0x438+i*4)||
+               sender==(unsigned)Read<void*>(self,0x3fc+i*4)||
+               sender==(unsigned)Read<void*>(self,0x460+i*4))){
+                if(saleVisible[i])ChooseSale(Read<void*>(self,0x360),saleVisible[i]);
+                return true;
+            }
+        }
+        return true;
     }
     if(op==0x2c||op==0x2d){*result=1;return true;}
     return false;
@@ -722,6 +756,25 @@ static void RestoreTransferAppearance(void* self){
     WriteUi<unsigned>(self,0x3c4,0);
     WriteUi<unsigned>(self,0x3c8,0xffffffffu);
 }
+static void CancelSale(void* self){
+    if(saleRoot!=self)return;
+    saleRoot=nullptr;saleArch=0;transferMaximum=0;transferAmount=1;transferError.clear();
+    if(busyRequest&&!actionRequest&&!pageRequest)CloseRequest();
+    DropOffer();
+    if(Root(self)){
+        RestoreTransferWelcome(self);
+        ControlOp(Read<void*>(self,0x9a0),0x1e,0xbc9,0);
+        ControlOp(Read<void*>(self,0x9a8),0x1e,0xbc8,0);
+        ClearNativeSelection(self);
+    }
+}
+static void ChooseSale(void* self,unsigned arch){
+    if(!Root(self)||IsTransfer(self)||!arch||busyRequest&&actionRequest||uncertain)return;
+    if(saleRoot==self&&saleArch==arch)return;
+    if(busyRequest&&!pageRequest)CloseRequest();
+    saleRoot=self;saleArch=arch;transferAmount=1;transferMaximum=0;transferError.clear();
+    DropOffer();ClearNativeSelection(self);nextSend=GetTickCount64()+150;
+}
 static void UpdateTransferMode(void* self){
     AttachTransferKeyHook();
     bool foreground=OwnForeground();
@@ -736,7 +789,7 @@ static void UpdateTransferMode(void* self){
         Log("Transfer input: F8 ignored while transaction confirmation is pending.");return;
     }
     if(busyRequest){CloseRequest();if(pageRequest)RetryView();pageRequest=false;}
-    DropOffer();transferMode=!transferMode;transferArch=0;transferScroll=0;cargoScroll=0;transferDeposit=false;transferError.clear();
+    CancelSale(self);DropOffer();transferMode=!transferMode;transferArch=0;transferScroll=0;cargoScroll=0;transferDeposit=false;transferError.clear();
     if(transferMode){cargoView.Restart();cargoView.base=stockView.base;cargoView.mode=L"cargo";}
     transferAmount=1;transferMaximum=0;
     for(auto& x:transferVisible)x=0;
@@ -780,8 +833,21 @@ static StockKey TransferKey(void* self){
 }
 // The server's loadquote uses the same hold and volume APIs as the actual
 // transfer. No guessed client-side cargo structure or duplicate calculation.
+static const Row* SaleRow(unsigned arch){
+    if(!stockView.ready||stockView.refresh||!arch||stockView.base!=*reinterpret_cast<const unsigned*>(0x66873c))return nullptr;
+    for(const auto& r:stockView.loaded)if(r.arch==arch)return &r;
+    return nullptr;
+}
+static StockKey SaleKey(void* self){
+    StockKey k;
+    if(!SaleActive(self))return k;
+    const Row* r=SaleRow(saleArch);
+    if(!r||r->price<=0)return k;
+    k.dealer=self;k.good=k.arch=r->arch;k.baseId=stockView.base;k.price=r->price;
+    k.cash=*reinterpret_cast<const int*>(0x673364);k.sale=true;return k;
+}
 static int TransferLimit(void* self,const StockKey& k){
-    if(fault||uncertain||busyRequest||stockView.refresh||cargoView.refresh||!k.Valid()||!k.Transfer())return 0;
+    if(fault||uncertain||busyRequest||stockView.refresh||(k.Transfer()&&cargoView.refresh)||!k.Valid()||(!k.Transfer()&&!k.sale))return 0;
     int quoted=QuotedLimit(offer,k,GetTickCount64());
     return quoted;
 }
@@ -809,7 +875,7 @@ static bool IsWelcomeName(const std::string& n){
 }
 static bool ProtectedTransferControl(void* self,void* p,const std::string& name){
     const unsigned keep[]={0x364,0x368,0x36c,0x370,0x384,0x3d0,0x4d8,
-        0x9a8,0x9ac,0x9b0,0x9b4,0x9b8,0x9bc,0x9cc,0x9d0,0x9d4};
+        0x9a0,0x9a4,0x9a8,0x9ac,0x9b0,0x9b4,0x9b8,0x9bc,0x9cc,0x9d0,0x9d4};
     for(unsigned off:keep)if(p==Read<void*>(self,off))return true;
     // Each five-row stock list uses these existing controls; no replacement.
     for(unsigned off=0x3fc;off<=0x4c4;off+=4)if(p==Read<void*>(self,off))return true;
@@ -865,6 +931,73 @@ static void HideTransferWelcome(void* self){
     unsigned budget=700;WalkWelcome(self,self,0,budget,false);
 }
 
+static void PaintActionCenter(void* self,const StockKey& k){
+    wanted=k;
+    int max=TransferLimit(self,k);
+    transferMaximum=max;
+    if(max>0)transferAmount=(std::max)(1u,(std::min)(transferAmount,(unsigned)max));
+    else transferAmount=1;
+    const bool chosen=k.Valid();
+    const bool sale=SaleActive(self);
+    const bool rightward=sale||transferDeposit;
+    // Clear stale central detail and quantity/status controls when no transfer
+    // selection exists. The native renderer repopulates them only on selection.
+    if(!chosen){
+        const unsigned detailControls[]={0x364,0x368,0x36c,0x370,0x9d0,0x9d4};
+        for(unsigned off:detailControls)UiVisible(self,off,false);
+    }
+    const unsigned priceControls[]={0x378,0x37c,0x380,0x9c0,0x9c4,0x9c8,0x9d8};
+    for(unsigned off:priceControls)UiVisible(self,off,false);
+    // The 0x9a8/0x9ac pair was observed pointing right in Transfer.
+    // The opposite stock pair is used for warehouse -> ship.
+    unsigned activeLabel=rightward?0x9a8:0x9a0;
+    ControlOp(Read<void*>(self,activeLabel),0x1e,sale?0xbc9:0x48a,0);
+    UiVisible(self,0x9a0,chosen&&!rightward);UiVisible(self,0x9a4,chosen&&!rightward);
+    UiVisible(self,0x9a8,chosen&&rightward);UiVisible(self,0x9ac,chosen&&rightward);
+    UiVisible(self,0x9b0,chosen);
+    if(chosen){
+        ControlOp(Read<void*>(self,0x9b0),0x03,0x32d,0);
+        UiVisible(self,0x364,true);UiVisible(self,0x368,true);
+        UiVisible(self,0x36c,true);UiVisible(self,0x370,true);
+        // Original renderer sets selected model, name, and description.
+        reinterpret_cast<void(__thiscall*)(void*,unsigned,unsigned)>(0x47ba90)(self,k.arch,0);
+        const Row* r=sale?SaleRow(k.arch):TransferRow(k.arch);
+        if(r){wchar_t q[32]={};swprintf_s(q,L"%lld",r->qty);UiText(self,0x9d0,q);}
+        UiVisible(self,0x9d0,true);
+    }
+    // Only enable action/slider after a matching live server quote.
+    UiVisible(self,0x9b0,max>0);
+    UiVisible(self,0x9a0,max>0&&!rightward);UiVisible(self,0x9a4,max>0&&!rightward);
+    UiVisible(self,0x9a8,max>0&&rightward);UiVisible(self,0x9ac,max>0&&rightward);
+    UiVisible(self,0x9b4,max>0);UiVisible(self,0x9b8,max>0);
+    UiVisible(self,0x9bc,max>0);UiVisible(self,0x9cc,max>0);
+    if(max>0){
+        void* slider=Read<void*>(self,0x9b8);
+        ControlOp(slider,0x37,1,max);ControlOp(slider,0x38,transferAmount,0);
+        WriteUi<unsigned>(self,0x988,transferAmount);
+        wchar_t q[32]={};swprintf_s(q,L"%u",transferAmount);UiText(self,0x9cc,q);
+        ControlOp(Read<void*>(self,0x9cc),0x43,max>1?1:0,max>1?8:0);
+        if(sale){
+            wchar_t total[96]={};swprintf_s(total,L"Total: $%lld",(long long)k.price*transferAmount);
+            UiText(self,0x9d4,total);UiVisible(self,0x9d4,true);
+        }else UiVisible(self,0x9d4,false);
+    }else if(chosen||sale){
+        const wchar_t* statusText=uncertain?L"Check warehouse before retrying.":
+            !transferError.empty()?transferError.c_str():
+            busyRequest||stockView.refresh||(!sale&&cargoView.refresh)?L"Loading warehouse...":sale&&!chosen?L"Dealer does not buy this commodity.":sale?L"Waiting for sale authorization.":L"Waiting for transfer authorization.";
+        UiText(self,0x9d4,statusText);
+        UiVisible(self,0x9d4,true);
+    }
+    HideTransferWelcome(self);
+}
+
+static void PaintSale(void* self){
+    if(!SaleActive(self))return;
+    transferPainting=true;
+    ClearNativeSelection(self);
+    PaintActionCenter(self,SaleKey(self));
+    transferPainting=false;
+}
 static void PaintTransfer(void* self){
     if(!IsTransfer(self)||!Root(self)||!(Read<unsigned char>(self,0x6c)&1))return;
     transferPainting=true;
@@ -913,54 +1046,7 @@ static void PaintTransfer(void* self){
     SetText(Read<void*>(self,0x384),L"WAREHOUSE");
     // Never leave a synthetic selection available to native market handlers.
     ClearNativeSelection(self);
-    StockKey k=TransferKey(self);wanted=k;
-    int max=TransferLimit(self,k);
-    transferMaximum=max;
-    if(max>0)transferAmount=(std::max)(1u,(std::min)(transferAmount,(unsigned)max));
-    else transferAmount=1;
-    const bool chosen=k.Valid();
-    // Clear stale central detail and quantity/status controls when no transfer
-    // selection exists. The native renderer repopulates them only on selection.
-    if(!chosen){
-        const unsigned detailControls[]={0x364,0x368,0x36c,0x370,0x9d0,0x9d4};
-        for(unsigned off:detailControls)UiVisible(self,off,false);
-    }
-    const unsigned priceControls[]={0x378,0x37c,0x380,0x9c0,0x9c4,0x9c8,0x9d8};
-    for(unsigned off:priceControls)UiVisible(self,off,false);
-    UiVisible(self,0x9a0,false);UiVisible(self,0x9a4,false);
-    ControlOp(Read<void*>(self,0x9a8),0x1e,0x48a,0);
-    UiVisible(self,0x9a8,chosen);UiVisible(self,0x9ac,chosen);
-    UiVisible(self,0x9b0,chosen);
-    if(chosen){
-        ControlOp(Read<void*>(self,0x9b0),0x03,0x32d,0);
-        UiVisible(self,0x364,true);UiVisible(self,0x368,true);
-        UiVisible(self,0x36c,true);UiVisible(self,0x370,true);
-        // Original renderer sets selected model, name, and description.
-        reinterpret_cast<void(__thiscall*)(void*,unsigned,unsigned)>(0x47ba90)(self,k.arch,0);
-        const Row* r=TransferRow(k.arch);
-        if(r){wchar_t q[32]={};swprintf_s(q,L"%lld",r->qty);UiText(self,0x9d0,q);}
-        UiVisible(self,0x9d0,true);
-    }
-    // Only enable action/slider after a matching live server quote.
-    UiVisible(self,0x9b0,max>0);
-    UiVisible(self,0x9a8,max>0);UiVisible(self,0x9ac,max>0);
-    UiVisible(self,0x9b4,max>0);UiVisible(self,0x9b8,max>0);
-    UiVisible(self,0x9bc,max>0);UiVisible(self,0x9cc,max>0);
-    if(max>0){
-        void* slider=Read<void*>(self,0x9b8);
-        ControlOp(slider,0x37,1,max);ControlOp(slider,0x38,transferAmount,0);
-        WriteUi<unsigned>(self,0x988,transferAmount);
-        wchar_t q[32]={};swprintf_s(q,L"%u",transferAmount);UiText(self,0x9cc,q);
-        ControlOp(Read<void*>(self,0x9cc),0x43,max>1?1:0,max>1?8:0);
-        UiVisible(self,0x9d4,false);
-    }else if(chosen){
-        const wchar_t* statusText=uncertain?L"Check warehouse before retrying.":
-            !transferError.empty()?transferError.c_str():
-            busyRequest||stockView.refresh||cargoView.refresh?L"Loading cargo and warehouse...":L"Waiting for transfer authorization.";
-        UiText(self,0x9d4,statusText);
-        UiVisible(self,0x9d4,true);
-    }
-    HideTransferWelcome(self);
+    PaintActionCenter(self,TransferKey(self));
     transferPainting=false;
 }
 void __fastcall TransferDealerFill(void* self,void*){
@@ -969,19 +1055,23 @@ void __fastcall TransferDealerFill(void* self,void*){
     if(!IsTransfer(self))reinterpret_cast<Method>(0x482a90)(self);
 }
 static void CommitTransfer(void* self){
-    StockKey k=TransferKey(self);int max=TransferLimit(self,k);
+    StockKey k=SaleActive(self)?SaleKey(self):TransferKey(self);int max=TransferLimit(self,k);
     if(!max||!transferAmount||transferAmount>(unsigned)max){Log("Transfer rejected: stale server quote or unavailable quantity.");return;}
     std::wstring args=L"act "+offer.token+L" "+std::to_wstring(k.arch)+L" "+std::to_wstring(transferAmount);
     DropOffer();transferMaximum=0;nextSend=GetTickCount64()+300;
     if(!Begin(args,true)){uncertain=true;Log("Transfer send failed; verify warehouse and cargo before retrying.");}
-    else LogKey(k.deposit?"Native TRANSFER cargo -> warehouse":"Native TRANSFER warehouse -> cargo",k,(int)transferAmount);
+    else LogKey(k.sale?"Native SELL warehouse -> dealer":k.deposit?"Native TRANSFER cargo -> warehouse":"Native TRANSFER warehouse -> cargo",k,(int)transferAmount);
 }
 static bool TransferEvent(void* self,int op,unsigned sender,unsigned value,int* result){
-    if(!IsTransfer(self))return false;
+    const bool sale=SaleActive(self);
+    if(!IsTransfer(self)&&!sale)return false;
     *result=1;
     if(transferPainting||painting||fault)return true;
     if(op==0x3e){
-        if(sender==(unsigned)Read<void*>(self,0x3d0))transferScroll=value;
+        if(sender==(unsigned)Read<void*>(self,0x3d0)){
+            if(sale){if(busyRequest&&actionRequest)return true;CancelSale(self);return false;}
+            transferScroll=value;
+        }
         if(sender==(unsigned)Read<void*>(self,0x9b8)&&transferMaximum>0)
             transferAmount=(std::max)(1u,(std::min)(value,(unsigned)transferMaximum));
         return true;
@@ -996,6 +1086,7 @@ static bool TransferEvent(void* self,int op,unsigned sender,unsigned value,int* 
     }
     if(op==0x1a||op==0x26){
         if(sender&&sender==(unsigned)Read<void*>(self,0x4d8)){
+            if(sale){CancelSale(self);return false;}
             // Restore stock labels and disarm transfer before the original close.
             transferKeyArmed=false;transferInput.Reset();
             transferMode=false;transferArch=0;transferMaximum=0;
@@ -1003,13 +1094,19 @@ static bool TransferEvent(void* self,int op,unsigned sender,unsigned value,int* 
             DropOffer();RestoreTransferAppearance(self);
             return false;
         }
-        if(sender&&sender==(unsigned)Read<void*>(self,0x9b0)){
+        if(sender&&(sender==(unsigned)Read<void*>(self,0x9b0)||
+           sender==(unsigned)Read<void*>(self,0x9a0)||sender==(unsigned)Read<void*>(self,0x9a4)||
+           sender==(unsigned)Read<void*>(self,0x9a8)||sender==(unsigned)Read<void*>(self,0x9ac))){
             CommitTransfer(self);return true;
         }
         for(unsigned i=0;i<5;++i){
             if(sender&&(sender==(unsigned)Read<void*>(self,0x438+i*4)||
                sender==(unsigned)Read<void*>(self,0x3fc+i*4)||
                sender==(unsigned)Read<void*>(self,0x460+i*4))){
+                if(sale){
+                    if(busyRequest&&actionRequest)return true;
+                    CancelSale(self);return false; // original merchant selection resumes
+                }
                 unsigned arch=transferVisible[i];
                 if(arch)ChooseTransfer(arch,false);
                 return true;
@@ -1076,6 +1173,19 @@ static int PairTest(){
     if(QuotedLimit(offer,k,offer.when)!=100000)return 0;
     other=k;other.deposit=false;other.withdraw=true;
     if(QuotedLimit(offer,other,offer.when)!=0)return 0;
+    CloseRequest();DropOffer();
+    // Selling is not limited by purchase funds, but by stock, server limit
+    // and remaining space in the signed 32-bit credit balance.
+    k.deposit=false;k.sale=true;k.price=25;k.cash=0;
+    requested=k;request=id;busyRequest=true;actionRequest=false;
+    if(feed(L"BEGIN|shop|0|1|12|"+id+L"|1|0|0|100000|0"))return 0;
+    if(!feed(L"BEGIN|sell|0|1|12|"+id+L"|1|0|0|100000|0"))return 0;
+    if(!feed(L"ROW|0|1007|250000|25|V2F0ZXI=")||!feed(L"END|1"))return 0;
+    if(QuotedLimit(offer,k,offer.when)!=100000)return 0;
+    other=k;other.sale=false;
+    if(QuotedLimit(offer,other,offer.when)!=0)return 0;
+    k.cash=2147483622;offer.key=k;
+    if(QuotedLimit(offer,k,offer.when)!=1)return 0;
     CloseRequest();DropOffer();
     WarehousePages cv;cv.mode=L"cargo";cv.base=12;
     auto cf=[&](const std::wstring& a){return cv.Feed(Split(p+a));};
