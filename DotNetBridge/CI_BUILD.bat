@@ -153,7 +153,8 @@ copy /Y ApiSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ApiSmokePlugin.cs" >nul ||
 copy /Y ExtendedSmokePlugin.cs "%SMOKE%\FLHook.NET\Plugins\ExtendedSmokePlugin.cs" >nul || exit /b 1
 copy /Y ReloadSmoke.cs "%SMOKE%\FLHook.NET\Plugins\ReloadSmoke.cs" >nul || exit /b 1
 copy /Y HookExtSmoke.cs "%SMOKE%\FLHook.NET\Plugins\HookExtSmoke.cs" >nul || exit /b 1
-(echo 88& echo 154& echo 177) > "%SMOKE%\FLHook.NET\HOOKS.txt"
+(echo 25& echo 26& echo 27& echo 28& echo 35& echo 54& echo 66& echo 84& echo 85& echo 88& echo 100& echo 132& echo 133& echo 154& echo 177) > "%SMOKE%\FLHook.NET\HOOKS.txt"
+copy /Y "..\WalletClient\walletprobe.cfg" "%SMOKE%\flhook_plugins\walletprobe.cfg" >nul || exit /b 1
 del /Q "%SMOKE%\FLHook.NET\Compiled\*.dll"
 copy /Y "%DIST%\flhook_plugins\FLBridge.dll" "%SMOKE%\flhook_plugins\FLBridge.dll" >nul || exit /b 1
 pushd "%SMOKE%"
@@ -186,5 +187,6 @@ findstr /L /C:"Industry common.dll hash accepted" "%SMOKE%\flhook_plugins\FLBrid
 findstr /L /C:"Industry disabled: common.dll not approved" "%SMOKE%\flhook_plugins\FLBridge.log" >nul && exit /b 1
 echo PASS: real SHA256 approval check with UTF-8 BOM and uppercase hash
 python VerifyWarehouse.py "%SMOKE%\FLHook.NET\Data\Economy\economy.sqlite3" || exit /b 1
-echo CI smoke test passed (including Warehouse.NET).
+python VerifyWalletProbe.py "%SMOKE%\FLHook.NET\Data\WalletProbe\WalletProbe" || exit /b 1
+echo CI smoke test passed (including Warehouse.NET and WalletProbe).
 exit /b 0
