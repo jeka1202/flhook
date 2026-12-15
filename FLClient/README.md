@@ -1,6 +1,7 @@
-# FLClient Warehouse — native Trade / Transfer v0.5.3 (x86)
+# FLClient Warehouse — native Trade / Transfer v0.5.4 (x86)
 
-This client update retains the v0.5.2 server-authoritative hold and native text cleanup.
+This client update retains the v0.5.2 server-authoritative hold, v0.5.3 native sale and transfer direction fixes, and native text cleanup.
+- Sale total: use the original native price text fields below Quantity, not the warning/status field near SELL. Reuse the native font and layout; format credits with thousands separators. The client log reports the chosen native fields for live verification.
 - Transfer direction: the native arrow pair is selected according to the
   source panel (left cargo -> right warehouse, right warehouse -> left cargo).
 - Trade: select a commodity in the left warehouse list to display SELL and
@@ -25,7 +26,7 @@ This client update retains the v0.5.2 server-authoritative hold and native text 
 
 ## Live acceptance
 
-- Trade: choose a warehouse commodity on the left, set quantity one and sell.
+- Trade: select a warehouse commodity on the left. Check that Total appears below Quantity in the stock font and updates as quantity changes. Set quantity one and sell.
   Verify stock -1, correct credit increase and unchanged ship cargo.
 - Choose a merchant item on the right and buy to the warehouse as before.
 - F8: check transfer right-to-left (load) and left-to-right (deposit).
