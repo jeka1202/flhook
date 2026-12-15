@@ -427,6 +427,17 @@ int main(int argc,char** argv) {
             };
             auto sell=getTicket(reply,first),buyToken=getTicket(reply,second);
             if(sell.size()!=32||buyToken.size()!=32||sell==buyToken)return 155;
+            // Commodity trader's native warehouse row uses the exact
+            // select sell endpoint; other categories exercise paired tickets.
+            if(cat==0){
+                Sleep(110);clearFrames();
+                if(!user(42,(L"/whui2 "+request+L" select sell "+std::to_wstring(arch)).c_str()))return 168;
+                std::wstring quote=frames();
+                auto pos=quote.find(L"|BEGIN|sell|");
+                if(pos==std::wstring::npos||quote.find(L"|ROW|0|1005|507|25|")==std::wstring::npos)return 169;
+                sell=getTicket(quote,pos);
+                if(sell.size()!=32)return 170;
+            }
             auto act=L"/whui2 "+request+L" act "+sell+L" "+std::to_wstring(arch)+L" 1";
             int old=cashCount(),delta=cat==0?25:12;
             Sleep(110);clearFrames();
