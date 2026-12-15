@@ -1,24 +1,49 @@
-# FLClient Warehouse — native Trade / Transfer v0.5 (x86)
+# FLClient Warehouse — native Trade / Transfer v0.5.2 (x86)
 
-Server: existing Warehouse.NET v0.4, with ui_enabled=yes and direct_buy=yes. No database or server DLL replacement.
+Fixes two issues observed in Freelancer with v0.5.1:
+* Warehouse -> ship no longer relies on the client's native capacity helper.
+  The server's loadquote command uses the same volume and remaining hold APIs as
+  the actual withdrawal; the server repeats all safety checks at commit.
+* Stock dealer welcome/help text is masked in Transfer, restored before the
+  original UI update and when returning to Trade. Control names masked are
+  logged once per window. Live visual verification is required.
 
-Install: close Freelancer, replace EXE/FLClientWarehouse.dll, retain the existing dacom.ini library entry.
+## Installation / mandatory two-file update
 
-## Test Transfer
+1. Stop Freelancer and FLServer.
+2. Client: replace EXE/FLClientWarehouse.dll using the DLL in this ZIP. Keep
+   the existing dacom.ini library entry (or use INSTALL_WAREHOUSE.bat for a
+   new installation on the supported exact executable).
+3. Server: copy Server/FLHook.NET/Plugins/Warehouse.cs into the server EXE's
+   FLHook.NET/Plugins/ directory, replacing the existing Warehouse.cs.
+   Do not create a duplicate plugin source. Restart FLServer. Keep the
+   original FLBridge.dll, SDK, SQLite database, and warehouse.cfg unchanged.
+4. Start the game and dock. Open Commodity Trader and press F8 for Transfer.
 
-1. Dock and open the original Commodity Trader.
-2. Press F8 once while Freelancer is in the foreground. The same stock dealer window switches to Transfer: actual ship cargo on the left, warehouse contents on the right. No new controls are constructed.
-3. Select an item in the right warehouse list. The native quantity slider becomes available after a matching WH2 select local quote. Its maximum is capped by stock, server limit, and native free cargo volume, not credits.
-4. Set a quantity and click the original TRANSFER button once. The server's existing one-use WH2 act route withdraws into actual ship cargo. Check warehouse, cargo and unchanged credits.
-5. Press F8 again to return to Trade. Closing the commodity window also disarms Transfer.
+The client and server patch must be installed together. The old server accepts
+the older select local endpoint but does not implement loadquote. No database
+migration or original game binary change is needed.
 
-For this first Transfer build only warehouse-to-ship commodity loading is enabled. The reverse transfer and sale from the warehouse remain blocked, not routed through original cargo sale. The stock Inventory icon is not a separate Transfer entry yet; F8 is the temporary entry point.
+## Live acceptance
 
-Log: EXE/FLClientWarehouse.log. Expected entries: Native Transfer mode entered, Transfer quote requested, Native TRANSFER warehouse -> cargo, Warehouse action result. A missing confirmation is never retried automatically. Check the actual warehouse/cargo before retrying or restarting.
+* Select a commodity on the right. With at least one unit of room, the maximum
+  must be the server's calculated capacity (bounded by stock and transaction
+  limit). Transfer one unit; the cargo increases by one, warehouse decreases
+  by one, and credits do not change.
+* Select the same commodity on the left; transfer it back. Check both counts.
+* Check a completely full hold: server must reject a load, but deposit works.
+* In Transfer, the central stock welcome/help text should be absent.
+  In Trade, original controls and text must be restored.
+* If the server rejects a quote, the UI reports the real server error.
+  Missing transaction confirmation is never retried automatically.
 
-CI checks x86 compilation and the server response parser, including zero-price/low-balance withdrawal, wrong-mode rejection, paging, and quote expiry. It does not start the game. Native Transfer rendering and transactions are unverified until the live test.
+This is still limited to commodities in the stock trader F8 Transfer view.
+The original standalone inventory icon and other equipment categories are
+not wired yet. The stock trader's native interface is reused; no overlays,
+fake cargo/market entries, or client money writes are added.
 
-## Native ABI
-
-Pinned supplied Freelancer.exe SHA-256 74e21e7ee177d605f73361149d552381ebd8693b6ac25dcc4e110677ba778f9a.
-Original row render 0x47C740, inventory fill 0x47D2F0, dealer fill 0x482A90, dealer event 0x4822A0, capacity helper 0x4C63E0, detail panel 0x47BA90. Native text resources in resources.dll: TRANSFER 0x48A, BUY 0xBC8, SELL 0xBC9, INVENTORY 0x213F, DEALER 0x2143. The original seller path and original cargo mutation handlers cannot execute a synthetic selection. No synthetic cargo records, market records, or money writes.
+Logs: client EXE/FLClientWarehouse.log, server EXE/FLHook.NET/FLHook.NET.log
+(or the existing managed log path). Send both if a live check fails.
+CI compiles the client x86 DLL, tests the WH2 parser, builds/tests server
+bridge + plugin against mock engine fixtures and checks the SQLite ledger.
+CI does not launch Freelancer.
