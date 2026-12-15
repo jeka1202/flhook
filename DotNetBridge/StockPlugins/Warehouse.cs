@@ -424,6 +424,7 @@ public sealed class Warehouse : Plugin {
         public string Ticket,Owner,Character,Mode;
         public uint Base;
         public long Expires;
+        public int MaxAction; // zero means legacy page/select ticket
         public readonly Dictionary<uint,WarehouseLine> Rows=new Dictionary<uint,WarehouseLine>();
         public readonly Dictionary<uint,int> Prices=new Dictionary<uint,int>();
     }
@@ -584,7 +585,22 @@ public sealed class Warehouse : Plugin {
     // Exact selection from the vanilla item list, not a replacement merchant.
     // The request carries only an archetype ID; the server determines the
     // current base, available quantity, offer, price and category independently.
-    private void Select2(Player p,string req,string owner,string mode,uint arch){
+    // Server-authoritative commodity load quote. Use the same volume and
+    // RemainingHold sources and tolerance as Transfer; no client ABI guess.
+    private int CommodityLoadLimit(Player p,uint arch,long qty){
+        float volume=Industry.Volume(arch),hold=p.RemainingHold;
+        if(Single.IsNaN(volume)||Single.IsInfinity(volume)||volume<0||
+           Single.IsNaN(hold)||Single.IsInfinity(hold)||hold<0)
+            throw new InvalidOperationException("Invalid cargo hold or item volume");
+        int cap=(int)Math.Min((long)maximum,qty);
+        if(volume>0){
+            double fit=Math.Floor(((double)hold+0.000001)/volume);
+            cap=(int)Math.Min((double)cap,fit);
+        }
+        if(cap<1)throw new InvalidOperationException("Insufficient cargo hold");
+        return cap;
+    }
+    private void Select2(Player p,string req,string owner,string mode,uint arch,bool loadQuote=false){
         pages.Remove(p.Id);uiTickets.Remove(p.Id);LoadCatalog();
         string name;uint sys,b=Docked(p,out name,out sys);
         int cat=Category(arch);
@@ -605,11 +621,14 @@ public sealed class Warehouse : Plugin {
             if(mode=="sell"){price=SellPrice(b,arch);if(price<=0)throw new InvalidOperationException("Sale unavailable at this base");}
         }else throw new InvalidOperationException("Unknown selection source");
         if(qty<=0)throw new InvalidOperationException("No available quantity");
+        if(loadQuote&&(mode!="local"||cat!=0))throw new InvalidOperationException("Commodity load quote only");
+        int quoteLimit=loadQuote?CommodityLoadLimit(p,arch,qty):maximum;
         var row=new WarehouseLine{BaseId=b,SystemId=sys,ArchetypeId=arch,Nickname=Label(arch),BaseName=name,Category=cat,Quantity=qty};
         var t=new UiPage{Ticket=Guid.NewGuid().ToString("N"),Owner=owner,Character=p.Name,Base=b,Mode=mode,Expires=uiClock.ElapsedMilliseconds+120000};
         t.Rows[arch]=row;if(mode=="shop"||mode=="sell")t.Prices[arch]=price;
+        if(loadQuote)t.MaxAction=quoteLimit;
         AddPage(p.Id,t);
-        Frame2(p,req,"BEGIN",mode,Number(cat),"1",Number(b),t.Ticket,"1","0","0",Number(maximum),Number(p.Cash));
+        Frame2(p,req,"BEGIN",mode,Number(cat),"1",Number(b),t.Ticket,"1","0","0",Number(quoteLimit),Number(p.Cash));
         Frame2(p,req,"ROW","0",Number(arch),Number(qty),Number(price),Enc(DisplayName(arch,row.Nickname)));
         Frame2(p,req,"END","1");
     }
@@ -630,6 +649,9 @@ public sealed class Warehouse : Plugin {
             if(a[1]=="pair"&&a.Length==6){
                 Pair2(p,req,owner,a[2],IndustryData.Int(a[3],0,4),IndustryData.Int(a[4],1,100000),IndustryData.Int(a[5],1,100000));return;
             }
+            if(a[1]=="loadquote"&&a.Length==3){
+                Select2(p,req,owner,"local",Id(a[2]),true);return;
+            }
             if(a[1]=="select"&&a.Length==4){
                 Select2(p,req,owner,a[2],Id(a[3]));return;
             }
@@ -642,7 +664,7 @@ public sealed class Warehouse : Plugin {
                 string bname;uint sys,b=Docked(p,out bname,out sys);
                 if(now>t.Expires||t.Owner!=owner||t.Character!=p.Name||t.Base!=b||store.HasPending(owner))throw new InvalidOperationException("Stale or locked selection");
                 uint arch=Id(a[3]);int n=IndustryData.Int(a[4],1,maximum);
-                if(!t.Rows.TryGetValue(arch,out r)||r.Quantity<n)throw new InvalidOperationException("Invalid selected amount");
+                if(!t.Rows.TryGetValue(arch,out r)||r.Quantity<n||(t.MaxAction>0&&n>t.MaxAction))throw new InvalidOperationException("Invalid selected amount");
                 if(t.Mode=="shop"){
                     Dictionary<uint,Offer> list;Offer o;
                     if(!markets.TryGetValue(b,out list)||!list.TryGetValue(arch,out o))throw new InvalidOperationException("Offer no longer available");
