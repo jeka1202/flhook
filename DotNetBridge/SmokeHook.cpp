@@ -15,6 +15,8 @@ static int cash=123456,cargoCount=8,ammoCount=0;
 static int warehouseMode=0,warehouseCount=20;static bool warehouseFail=false;
 extern "C" __declspec(dllexport) int __cdecl BridgeFixtureAmmoCount(){return ammoCount;}
 extern "C" __declspec(dllexport) int __cdecl BridgeFixtureCash(){return cash;}
+// Smoke engine only: simulate native money changes, without managed callbacks.
+extern "C" __declspec(dllexport) void __cdecl BridgeFixtureSetCash(int value){cash=value;}
 static float rep=0.25f;
 typedef const std::wstring& WS;
 __declspec(dllexport) void PrintUserCmdText(unsigned client,std::wstring format,...) {
