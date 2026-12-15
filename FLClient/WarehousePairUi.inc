@@ -221,6 +221,8 @@ static unsigned transferArch=0,transferScroll=0,transferAmount=1;
 static unsigned transferVisible[5]={},cargoVisible[5]={};
 static unsigned cargoScroll=0;
 static bool transferDeposit=false;
+static std::wstring transferError;
+static void RestoreTransferWelcome(void* self);
 static void ChooseTransfer(unsigned arch,bool deposit);
 static int transferMaximum=0;
 static void UpdateTransferMode(void* self);
@@ -361,7 +363,13 @@ static bool ParseStock(const std::vector<std::wstring>& a){
     if(a[2]==L"OK"||a[2]==L"ERROR"){
         if(a.size()!=4)return false;
         bool wasAction=actionRequest;
-        LogReply(wasAction?L"Warehouse action result: ":L"Stock quote rejected: ",Decode(a[3]));
+        std::wstring reply=Decode(a[3]);
+        LogReply(wasAction?L"Warehouse action result: ":L"Stock quote rejected: ",reply);
+        if(wasAction||requested.Transfer()){
+            transferError=a[2]==L"ERROR"?reply:L"";
+            if(transferError==L"Invalid warehouse UI request"&&requested.withdraw)
+                transferError=L"Update server Warehouse plugin to v0.5.2.";
+        }
         CloseRequest();DropOffer();if(wasAction){stockView.Restart();cargoView.Restart();}nextSend=GetTickCount64()+(wasAction?300:2500);
         return true;
     }
@@ -388,6 +396,7 @@ static bool ParseStock(const std::vector<std::wstring>& a){
     if(a[2]==L"END"){
         if(a.size()!=4||!offer.begun||!offer.row||!Num(a[3],1,n)||n!=1)return false;
         offer.valid=true;offer.when=GetTickCount64();
+        if(requested.Transfer())transferError.clear();
         LogKey("Stock quote accepted",offer.key,QuotedLimit(offer,offer.key,offer.when));
         CloseRequest();return true;
     }
@@ -416,7 +425,8 @@ static void ScheduleStock(){
     if(!wanted.Valid()||(!wanted.Transfer()&&wanted.cash<wanted.price)||busyRequest||uncertain||GetTickCount64()<nextSend)return;
     if(QuotedLimit(offer,wanted,GetTickCount64())>0)return;
     DropOffer();requested=wanted;nextSend=GetTickCount64()+250;
-    if(Begin(std::wstring(L"select ")+requested.Mode()+L" "+std::to_wstring(requested.arch),false))LogKey(requested.Transfer()?"Transfer quote requested":"Stock quote requested",requested,0);
+    std::wstring query=requested.withdraw?L"loadquote ":std::wstring(L"select ")+requested.Mode()+L" ";
+    if(Begin(query+std::to_wstring(requested.arch),false))LogKey(requested.Transfer()?"Transfer quote requested":"Stock quote requested",requested,0);
     else nextSend=GetTickCount64()+3000;
 }
 static int ComputeStockMax(void* self,unsigned good,int* reason,int original){
@@ -471,6 +481,7 @@ void __fastcall StockBuyHook(void* self,void*,unsigned n){
 static void BeforeStock(void* self){
     updatingDealer=nullptr;
     if(!Root(self))return;
+    RestoreTransferWelcome(self);
     if((Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1){
         if(transferRoot==self){transferKeyArmed=false;transferInput.Reset();}
         if(transferMode&&transferRoot==self){
@@ -703,6 +714,7 @@ static void ClearNativeSelection(void* self){
 }
 static void RestoreTransferAppearance(void* self){
     if(!Root(self))return;
+    RestoreTransferWelcome(self);
     ControlOp(Read<void*>(self,0x384),0x1e,0x2143,0);
     ControlOp(Read<void*>(self,0x9a0),0x1e,0xbc9,0);
     ControlOp(Read<void*>(self,0x9a8),0x1e,0xbc8,0);
@@ -714,7 +726,7 @@ static void UpdateTransferMode(void* self){
     AttachTransferKeyHook();
     bool foreground=OwnForeground();
     if(transferRoot!=self){
-        transferMode=false;transferRoot=self;transferArch=0;transferScroll=0;cargoScroll=0;transferDeposit=false;
+        transferMode=false;transferRoot=self;transferArch=0;transferScroll=0;cargoScroll=0;transferDeposit=false;transferError.clear();
         transferAmount=1;transferMaximum=0;transferInput.Reset();
     }
     transferKeyArmed=true;
@@ -724,7 +736,7 @@ static void UpdateTransferMode(void* self){
         Log("Transfer input: F8 ignored while transaction confirmation is pending.");return;
     }
     if(busyRequest){CloseRequest();if(pageRequest)RetryView();pageRequest=false;}
-    DropOffer();transferMode=!transferMode;transferArch=0;transferScroll=0;cargoScroll=0;transferDeposit=false;
+    DropOffer();transferMode=!transferMode;transferArch=0;transferScroll=0;cargoScroll=0;transferDeposit=false;transferError.clear();
     if(transferMode){cargoView.Restart();cargoView.base=stockView.base;cargoView.mode=L"cargo";}
     transferAmount=1;transferMaximum=0;
     for(auto& x:transferVisible)x=0;
@@ -748,7 +760,7 @@ static void ChooseTransfer(unsigned arch,bool deposit){
     if(busyRequest&&actionRequest)return;
     if(arch==transferArch&&deposit==transferDeposit)return;
     if(busyRequest&&!pageRequest)CloseRequest();
-    transferArch=arch;transferDeposit=deposit;transferAmount=1;transferMaximum=0;
+    transferArch=arch;transferDeposit=deposit;transferAmount=1;transferMaximum=0;transferError.clear();
     DropOffer();nextSend=GetTickCount64()+150;
 }
 static const Row* TransferRow(unsigned arch){
@@ -766,30 +778,93 @@ static StockKey TransferKey(void* self){
     k.cash=*reinterpret_cast<const int*>(0x673364);k.withdraw=!transferDeposit;k.deposit=transferDeposit;
     return k;
 }
-// Native cargo capacity helper 0x4c63e0: outputs used volume, total hold.
-// Equipment lookup is the exact imported function used by the stock slider,
-// and +0x5c is the item's volume (verified in 0x480589).
-using EquipLookup=void*(__cdecl*)(unsigned);
-using GetCapacity=void(__thiscall*)(void*,float*,float*);
-static int FitInHold(void* self,unsigned arch,int cap){
-    if(cap<=0)return 0;
-    void* inv=Read<void*>(self,0x974);
-    if(!inv||Read<uintptr_t>(inv,0)!=inventoryTable||Read<void*>(inv,0x360)!=self)return 0;
-    auto lookup=reinterpret_cast<EquipLookup>(*reinterpret_cast<uintptr_t*>(0x5c603c));
-    void* equip=lookup(arch);if(!equip)return 0;
-    float volume=Read<float>(equip,0x5c),used=0,total=0;
-    reinterpret_cast<GetCapacity>(0x4c63e0)(reinterpret_cast<unsigned char*>(inv)+0x330,&used,&total);
-    if(!std::isfinite(volume)||!std::isfinite(used)||!std::isfinite(total)||volume<0||used<0||total<0)return 0;
-    if(volume==0)return cap;
-    double free=(std::max)(0.0,(double)total-(double)used);
-    double fit=std::floor((free+0.0000001)/volume);
-    return (int)(std::min)((double)cap,fit);
-}
+// The server's loadquote uses the same hold and volume APIs as the actual
+// transfer. No guessed client-side cargo structure or duplicate calculation.
 static int TransferLimit(void* self,const StockKey& k){
     if(fault||uncertain||busyRequest||stockView.refresh||cargoView.refresh||!k.Valid()||!k.Transfer())return 0;
     int quoted=QuotedLimit(offer,k,GetTickCount64());
-    return k.deposit?quoted:FitInHold(self,k.arch,quoted);
+    return quoted;
 }
+
+// The stock dealer update reconstructs its welcome/help text whenever the
+// native market selection is empty. In Transfer that selection must stay
+// empty for safety. Mask obsolete text in the live dealer control tree after
+// rendering, restore it before every original update and when leaving.
+// Protect the real row widgets, detail controls, info card and close controls.
+struct WelcomeHidden {void* control;std::string name;unsigned char flags;};
+static void* welcomeOwner=nullptr;
+static std::vector<WelcomeHidden> welcomeHidden;
+static std::vector<std::string> welcomeReported;
+static std::string LowerName(void* p){
+    const char* raw=reinterpret_cast<const char*>(p)+0x18;
+    std::string n(raw,strnlen_s(raw,64));
+    for(auto& c:n)if(c>='A'&&c<='Z')c=(char)(c-'A'+'a');
+    return n;
+}
+static bool Starts(const std::string& n,const char* prefix){return n.compare(0,strlen(prefix),prefix)==0;}
+static bool IsWelcomeName(const std::string& n){
+    return n.find("welcome")!=std::string::npos||n.find("instruction")!=std::string::npos||
+           n.find("buyhelp")!=std::string::npos||n.find("sellhelp")!=std::string::npos||
+           n.find("dealerhelp")!=std::string::npos||n.find("introtext")!=std::string::npos;
+}
+static bool ProtectedTransferControl(void* self,void* p,const std::string& name){
+    const unsigned keep[]={0x364,0x368,0x36c,0x370,0x384,0x3d0,0x4d8,
+        0x9a8,0x9ac,0x9b0,0x9b4,0x9b8,0x9bc,0x9cc,0x9d0,0x9d4};
+    for(unsigned off:keep)if(p==Read<void*>(self,off))return true;
+    // Each five-row stock list uses these existing controls; no replacement.
+    for(unsigned off=0x3fc;off<=0x4c4;off+=4)if(p==Read<void*>(self,off))return true;
+    return Starts(name,"itemname")||Starts(name,"itemquantity")||Starts(name,"itemview")||
+        Starts(name,"itemmesh")||Starts(name,"itembutton")||Starts(name,"itemdamage")||
+        Starts(name,"itemprice")||Starts(name,"infocard")||Starts(name,"filter_")||
+        Starts(name,"inventory_close")||Starts(name,"dealer_close")||Starts(name,"playertitle")||
+        Starts(name,"playercash")||Starts(name,"cargolabel");
+}
+static void WalkWelcome(void* self,void* parent,unsigned depth,unsigned& budget,bool restore){
+    if(!parent||depth>6||!budget)return;
+    void* p=Read<void*>(parent,0x0c);
+    for(unsigned i=0;p&&i<256&&budget;++i){
+        if(Read<void*>(p,4)!=parent)break;
+        --budget;
+        void* next=Read<void*>(p,8);
+        if(p!=Read<void*>(self,0x974)&&!Named(p,"NN_Inventory")){
+            std::string name=LowerName(p);
+            if(restore){
+                for(const auto& h:welcomeHidden)if(h.control==p&&h.name==name){
+                    unsigned char flags=Read<unsigned char>(p,0x6c);
+                    WriteUi<unsigned char>(p,0x6c,(unsigned char)((flags&~3)|(h.flags&3)));
+                    break;
+                }
+                WalkWelcome(self,p,depth+1,budget,true);
+            }else{
+                bool explicitWelcome=IsWelcomeName(name);
+                bool keep=ProtectedTransferControl(self,p,name);
+                bool text=Read<uintptr_t>(p,0)==textTable;
+                if(explicitWelcome||(!keep&&text)){
+                    unsigned char flags=Read<unsigned char>(p,0x6c);
+                    if(flags&3){
+                        WelcomeHidden h;h.control=p;h.name=name;h.flags=flags;
+                        welcomeHidden.push_back(h);
+                        WriteUi<unsigned char>(p,0x6c,(unsigned char)(flags&~3));
+                        if(std::find(welcomeReported.begin(),welcomeReported.end(),name)==welcomeReported.end()){
+                            welcomeReported.push_back(name);
+                            char line[180]={};sprintf_s(line,"Transfer hid obsolete text control: %s type=%08x",name.c_str(),(unsigned)Read<uintptr_t>(p,0));Log(line);
+                        }
+                    }
+                }else if(!keep)WalkWelcome(self,p,depth+1,budget,false);
+            }
+        }
+        if(next==p)break;p=next;
+    }
+}
+static void RestoreTransferWelcome(void* self){
+    if(self!=welcomeOwner||welcomeHidden.empty())return;
+    unsigned budget=700;WalkWelcome(self,self,0,budget,true);welcomeHidden.clear();
+}
+static void HideTransferWelcome(void* self){
+    if(welcomeOwner!=self){welcomeOwner=self;welcomeHidden.clear();welcomeReported.clear();}
+    unsigned budget=700;WalkWelcome(self,self,0,budget,false);
+}
+
 static void PaintTransfer(void* self){
     if(!IsTransfer(self)||!Root(self)||!(Read<unsigned char>(self,0x6c)&1))return;
     transferPainting=true;
@@ -879,9 +954,13 @@ static void PaintTransfer(void* self){
         ControlOp(Read<void*>(self,0x9cc),0x43,max>1?1:0,max>1?8:0);
         UiVisible(self,0x9d4,false);
     }else if(chosen){
-        UiText(self,0x9d4,busyRequest||stockView.refresh||cargoView.refresh?L"Loading cargo and warehouse...":uncertain?L"Check warehouse before retrying.":!k.deposit&&QuotedLimit(offer,k,GetTickCount64())>0?L"Not enough cargo space.":L"Waiting for transfer authorization.");
+        const wchar_t* statusText=uncertain?L"Check warehouse before retrying.":
+            !transferError.empty()?transferError.c_str():
+            busyRequest||stockView.refresh||cargoView.refresh?L"Loading cargo and warehouse...":L"Waiting for transfer authorization.";
+        UiText(self,0x9d4,statusText);
         UiVisible(self,0x9d4,true);
     }
+    HideTransferWelcome(self);
     transferPainting=false;
 }
 void __fastcall TransferDealerFill(void* self,void*){
@@ -891,7 +970,7 @@ void __fastcall TransferDealerFill(void* self,void*){
 }
 static void CommitTransfer(void* self){
     StockKey k=TransferKey(self);int max=TransferLimit(self,k);
-    if(!max||!transferAmount||transferAmount>(unsigned)max){Log("Transfer rejected: stale quote, unavailable quantity or insufficient hold.");return;}
+    if(!max||!transferAmount||transferAmount>(unsigned)max){Log("Transfer rejected: stale server quote or unavailable quantity.");return;}
     std::wstring args=L"act "+offer.token+L" "+std::to_wstring(k.arch)+L" "+std::to_wstring(transferAmount);
     DropOffer();transferMaximum=0;nextSend=GetTickCount64()+300;
     if(!Begin(args,true)){uncertain=true;Log("Transfer send failed; verify warehouse and cargo before retrying.");}
@@ -983,9 +1062,9 @@ static int PairTest(){
     // A withdrawal is independent of cash, and a stock count can exceed
     // the server's per-transaction bound.
     k.withdraw=true;k.price=0;k.cash=14;requested=k;request=id;busyRequest=true;actionRequest=false;
-    if(!feed(L"BEGIN|local|0|1|12|"+id+L"|1|0|0|100000|14"))return 0;
+    if(!feed(L"BEGIN|local|0|1|12|"+id+L"|1|0|0|7|14"))return 0;
     if(!feed(L"ROW|0|1007|178|0|V2F0ZXI=")||!feed(L"END|1"))return 0;
-    if(QuotedLimit(offer,k,offer.when)!=178)return 0;
+    if(QuotedLimit(offer,k,offer.when)!=7)return 0;
     other=k;other.withdraw=false;other.price=15;
     if(QuotedLimit(offer,other,offer.when)!=0)return 0;
     CloseRequest();DropOffer();
