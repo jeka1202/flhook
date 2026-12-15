@@ -232,9 +232,10 @@ public sealed class WalletProbe : Plugin {
     public void Poll(){
         if(!enabled||stopped)return;
         long now=clock.ElapsedMilliseconds;
+        bool refreshed=false;
         if(now-lastRoster>=1000||roster.Length==0){
             lastRoster=now;
-            try{roster=Server.Players;if(cursor>=roster.Length)cursor=0;}
+            try{roster=Server.Players;refreshed=true;if(cursor>=roster.Length)cursor=0;}
             catch(Exception e){
                 if(now-lastRosterError>=5000){
                     lastRosterError=now;
@@ -246,7 +247,7 @@ public sealed class WalletProbe : Plugin {
         foreach(PlayerInfo p in roster)if(p.Id>0&&p.Id<=249&&!String.IsNullOrWhiteSpace(p.Name))ids.Add(p.Id);
         // Forget only on successful roster refresh or explicit identity events;
         // a temporary read error must not invent a change of character.
-        if(now==lastRoster){
+        if(refreshed){
             var gone=new List<uint>();
             foreach(uint id in seen.Keys)if(!ids.Contains(id))gone.Add(id);
             foreach(uint id in gone)Forget(id,"not in roster");
