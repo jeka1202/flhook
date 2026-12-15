@@ -14,14 +14,14 @@ int main(int argc,char** argv) {
     if(!infoFn)return 2;
     PLUGIN_INFO* p=infoFn();
     if(argc>1&&strcmp(argv[1],"reject")==0){if(p)return 3;puts("Unsupported FLHook rejected");return 0;}
-    if(!p||p->lstHooks.size()!=35||p->bMayUnload||p->bMayPause)return 4;
+    if(!p||p->lstHooks.size()!=46||p->bMayUnload||p->bMayPause)return 4;
     typedef int (__stdcall *UpdateFn)();
     typedef bool (__cdecl *UserFn)(unsigned,const std::wstring&);
     typedef void (__stdcall *LaunchFn)(unsigned,unsigned);
     typedef void (__stdcall *CashFn)(int,unsigned);
     typedef void (__cdecl *DeathFn)(const std::wstring&,unsigned,unsigned,unsigned);
     UpdateFn update=nullptr;UserFn user=nullptr;LaunchFn launch=nullptr;CashFn cash=nullptr;DeathFn death=nullptr;
-    CashFn cashBefore=nullptr;
+    CashFn cashBefore=nullptr,cashSetBefore=nullptr,cashSetAfter=nullptr;
     typedef void (__stdcall *MineFn)(unsigned,const void*,unsigned,unsigned,unsigned,unsigned);
     typedef void (__stdcall *CollisionFn)(const void*,unsigned);
     MineFn mine=nullptr;CollisionFn collision=nullptr,movementUpdate=nullptr;LaunchFn baseEnter=nullptr;
@@ -51,6 +51,8 @@ int main(int argc,char** argv) {
         if((int)h.eCallbackID==86)add=reinterpret_cast<AddFn>(h.pFunc);
         if((int)h.eCallbackID==87)addAfter=reinterpret_cast<AddFn>(h.pFunc);
         if((int)h.eCallbackID==88)cashBefore=reinterpret_cast<CashFn>(h.pFunc);
+        if((int)h.eCallbackID==100)cashSetBefore=reinterpret_cast<CashFn>(h.pFunc);
+        if((int)h.eCallbackID==101)cashSetAfter=reinterpret_cast<CashFn>(h.pFunc);
         if((int)h.eCallbackID==154)damage=reinterpret_cast<DamageFn>(h.pFunc);
         if((int)h.eCallbackID==177)time=reinterpret_cast<TimeFn>(h.pFunc);
         if((int)h.eCallbackID==43)login=reinterpret_cast<LoginFn>(h.pFunc);
@@ -181,6 +183,23 @@ int main(int argc,char** argv) {
     auto cashCount=reinterpret_cast<int(__cdecl*)()>(GetProcAddress(hook,"BridgeFixtureCash"));
     auto oreCount=reinterpret_cast<unsigned(__cdecl*)()>(GetProcAddress(engine,"BridgeFixtureOreCount"));
     if(!ammoCount||!cashCount||!oreCount)return 62;
+    // WalletProbe integration. Change only the mock engine and restore
+    // balance before the unchanged Warehouse and AutoBuy regression tests.
+    auto fixtureSetCash=reinterpret_cast<void(__cdecl*)(int)>(GetProcAddress(hook,"BridgeFixtureSetCash"));
+    if(!fixtureSetCash||!cashSetBefore||!cashSetAfter)return 171;
+    int probeCash=cashCount();
+    if(!user(42,L"/walletprobe mark CI_WALLET_TEST")||cashCount()!=probeCash)return 172;
+    cashBefore(37,42);if(*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 173;
+    fixtureSetCash(probeCash+37);cash(37,42);
+    cashSetBefore(probeCash,42);if(*p->ePluginReturnCode!=DEFAULT_RETURNCODE)return 174;
+    fixtureSetCash(probeCash);cashSetAfter(probeCash,42);
+    // No corresponding hook: must be observed by periodic polling.
+    fixtureSetCash(probeCash+13);
+    Sleep(350);update();
+    fixtureSetCash(probeCash);
+    Sleep(350);update();Sleep(1100);update();
+    if(cashCount()!=probeCash)return 175;
+    puts("PASS: wallet probe passively observes cash change, set and direct native writes");
     if(!user(42,L"/autobuy all off")||!user(42,L"/autobuy missiles on"))return 63;
     int initialCash=cashCount();
     baseEnter(12,42);Sleep(150);update();
