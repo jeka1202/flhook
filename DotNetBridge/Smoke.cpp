@@ -446,6 +446,37 @@ int main(int argc,char** argv) {
                reply.find(L"|PAIR_END")==std::wstring::npos)return 160;
         }
         puts("PASS: paired trade/inventory pages, five sale categories, stock-only sales, exact cash, replay and sibling-ticket rejection");
+        // Authoritative loadquote: zero hold must reject, one free unit
+        // must authorize exactly one, independent of credits and stock count.
+        int transferCash=cashCount();
+        auto whRequest=[&](const std::wstring& command){
+            Sleep(110);clearFrames();
+            if(!user(42,(L"/whui2 "+request+L" "+command).c_str()))return std::wstring();
+            return std::wstring(frames());
+        };
+        auto getLoadTicket=[](const std::wstring& data){
+            auto i=data.find(L"|BEGIN|");if(i==std::wstring::npos)return std::wstring();
+            i+=7;for(int j=0;j<4;j++){i=data.find(L'|',i);if(i==std::wstring::npos)return std::wstring();++i;}
+            return data.substr(i,data.find(L'|',i)-i);
+        };
+        if(whRequest(L"loadquote 1005").find(L"|ERROR|")==std::wstring::npos)return 161;
+        whHold(1);
+        std::wstring load=whRequest(L"loadquote 1005");
+        auto loadToken=getLoadTicket(load);
+        if(loadToken.size()!=32||load.find(L"|BEGIN|local|0|1|12|"+loadToken+L"|1|0|0|1|")==std::wstring::npos||
+           load.find(L"|ROW|0|1005|506|0|")==std::wstring::npos)return 162;
+        if(whRequest(L"act "+loadToken+L" 1005 2").find(L"|ERROR|")==std::wstring::npos||whCount()!=10||cashCount()!=transferCash)return 163;
+        loadToken=getLoadTicket(whRequest(L"loadquote 1005"));
+        if(loadToken.size()!=32)return 164;
+        auto take=L"act "+loadToken+L" 1005 1";
+        if(whRequest(take).find(L"|OK|")==std::wstring::npos||whCount()!=11||cashCount()!=transferCash)return 165;
+        if(whRequest(take).find(L"|ERROR|")==std::wstring::npos||whCount()!=11)return 166;
+        // Deposit does not depend on hold, even when there is zero free space.
+        whHold(0);
+        auto depositToken=getLoadTicket(whRequest(L"select cargo 1005"));
+        if(depositToken.size()!=32||whRequest(L"act "+depositToken+L" 1005 1").find(L"|OK|")==std::wstring::npos||
+           whCount()!=10||cashCount()!=transferCash)return 167;
+        puts("PASS: loadquote real hold limit, one-unit withdrawal, oversize rejection, replay rejection, zero-hold deposit, unchanged cash");
         whHold(50);
         puts("PASS: WH2 five categories, purchase 500 units with zero hold, no cargo grant, exact persisted debit, one-use tickets");
         whFail();
