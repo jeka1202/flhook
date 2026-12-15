@@ -222,6 +222,8 @@ static unsigned transferVisible[5]={},cargoVisible[5]={};
 static unsigned cargoScroll=0;
 static bool transferDeposit=false;
 static void* saleRoot=nullptr;
+static void* saleTotalLabel=nullptr;
+static void* saleTotalValue=nullptr;
 static unsigned saleArch=0,saleVisible[5]={};
 static void PaintSale(void* self);
 static void CancelSale(void* self);
@@ -874,6 +876,7 @@ static bool IsWelcomeName(const std::string& n){
            n.find("dealerhelp")!=std::string::npos||n.find("introtext")!=std::string::npos;
 }
 static bool ProtectedTransferControl(void* self,void* p,const std::string& name){
+    if(p==saleTotalLabel||p==saleTotalValue)return true;
     const unsigned keep[]={0x364,0x368,0x36c,0x370,0x384,0x3d0,0x4d8,
         0x9a0,0x9a4,0x9a8,0x9ac,0x9b0,0x9b4,0x9b8,0x9bc,0x9cc,0x9d0,0x9d4};
     for(unsigned off:keep)if(p==Read<void*>(self,off))return true;
@@ -931,7 +934,133 @@ static void HideTransferWelcome(void* self){
     unsigned budget=700;WalkWelcome(self,self,0,budget,false);
 }
 
+// Use the stock price controls, not the warning/status control (0x9d4).
+// Prefer the actual Total field by native name and its row beneath Quantity.
+// The original TextControl owns the font, alignment, colour and position;
+// no extra controls are constructed and no coordinate offsets are rewritten.
+struct TotalField {
+    void* p=nullptr;
+    unsigned off=0;
+    float x=0,y=0;
+    std::string name;
+};
+struct TotalChoice {int label=-1,value=-1;};
+static bool TotalName(const std::string& n){
+    return n.find("total")!=std::string::npos;
+}
+static TotalChoice ChooseTotalRow(const std::vector<TotalField>& fields,
+                                  float quantityX,float quantityY,float valueX){
+    TotalChoice result;
+    float span=(std::max)(0.1f,std::fabs(valueX-quantityX));
+    float tolerance=(std::max)(0.015f,span*0.12f);
+    float best=-1.0e30f;
+    // The pinned UI coordinate space has increasing Y upwards. Pair two
+    // native text fields on the same row, left label and right amount.
+    for(int i=0;i<(int)fields.size();++i){
+        for(int j=0;j<(int)fields.size();++j){
+            if(i==j)continue;
+            const auto& a=fields[i];const auto& b=fields[j];
+            if(a.x>=b.x||std::fabs(a.y-b.y)>tolerance||
+               a.y>=quantityY-tolerance||b.y>=quantityY-tolerance)continue;
+            float separation=b.x-a.x;
+            if(separation<span*0.15f)continue;
+            float score=(TotalName(a.name)||TotalName(b.name)?20.0f:0.0f)
+                -4.0f*std::fabs(a.x-quantityX)/span
+                -4.0f*std::fabs(b.x-valueX)/span
+                -std::fabs(a.y-quantityY)/span;
+            if(score>best){best=score;result.label=i;result.value=j;}
+        }
+    }
+    if(result.value>=0)return result;
+    // Some stock layouts use a single text control for the total.
+    for(int i=0;i<(int)fields.size();++i){
+        const auto& a=fields[i];
+        if(a.y>=quantityY-tolerance)continue;
+        float score=(TotalName(a.name)?20.0f:0.0f)
+            -std::fabs(a.x-quantityX)/span-std::fabs(a.y-quantityY)/span;
+        if(score>best){best=score;result.value=i;}
+    }
+    // Named original Total controls are a safe fallback if a modified
+    // layout reports positions in a different local coordinate system.
+    if(result.value<0){
+        for(int i=0;i<(int)fields.size();++i)if(TotalName(fields[i].name)){
+            result.value=i;break;
+        }
+    }
+    return result;
+}
+static std::wstring FormatSaleMoney(long long value){
+    std::wstring digits=std::to_wstring(value);
+    for(int i=(int)digits.size()-3;i>0;i-=3)digits.insert((size_t)i,L",");
+    return L"$"+digits;
+}
+static void* totalLogOwner=nullptr;
+static bool totalLogDone=false;
+static void AddTotalField(std::vector<TotalField>& fields,void* p,unsigned off){
+    if(!p||Read<uintptr_t>(p,0)!=textTable)return;
+    for(const auto& f:fields)if(f.p==p)return;
+    Vec pos=Read<Vec>(p,0xa8);
+    if(!std::isfinite(pos.x)||!std::isfinite(pos.y))return;
+    TotalField f;f.p=p;f.off=off;f.x=pos.x;f.y=pos.y;f.name=LowerName(p);
+    fields.push_back(f);
+}
+static void FindNamedTotalFields(std::vector<TotalField>& fields,void* parent,unsigned depth,unsigned& budget){
+    if(!parent||depth>6||!budget)return;
+    void* p=Read<void*>(parent,0x0c);
+    for(unsigned i=0;p&&i<256&&budget;++i){
+        if(Read<void*>(p,4)!=parent)break;
+        --budget;
+        void* next=Read<void*>(p,8);
+        if(!Named(p,"NN_Inventory")){
+            if(TotalName(LowerName(p)))AddTotalField(fields,p,0);
+            FindNamedTotalFields(fields,p,depth+1,budget);
+        }
+        if(next==p)break;p=next;
+    }
+}
+static void PaintNativeSaleTotal(void* self,long long total){
+    saleTotalLabel=saleTotalValue=nullptr;
+    void* quantityLabel=Read<void*>(self,0x9bc);
+    void* quantityValue=Read<void*>(self,0x9cc);
+    if(!quantityLabel||!quantityValue)return;
+    Vec q=Read<Vec>(quantityLabel,0xa8),v=Read<Vec>(quantityValue,0xa8);
+    if(!std::isfinite(q.x)||!std::isfinite(q.y)||!std::isfinite(v.x))return;
+    std::vector<TotalField> fields;
+    const unsigned nativePriceFields[]={0x9c0,0x9c4,0x9c8,0x9d8};
+    for(unsigned off:nativePriceFields)AddTotalField(fields,Read<void*>(self,off),off);
+    unsigned budget=600;
+    FindNamedTotalFields(fields,self,0,budget);
+    // Exclude the current Quantity widgets and the error field regardless
+    // of names. Only native price text is eligible for the sale total.
+    fields.erase(std::remove_if(fields.begin(),fields.end(),[&](const TotalField& f){
+        return f.p==quantityLabel||f.p==quantityValue||f.p==Read<void*>(self,0x9d4);
+    }),fields.end());
+    TotalChoice choice=ChooseTotalRow(fields,q.x,q.y,v.x);
+    if(totalLogOwner!=self){totalLogOwner=self;totalLogDone=false;}
+    if(!totalLogDone){
+        totalLogDone=true;
+        char line[220]={};
+        for(const auto& f:fields){
+            sprintf_s(line,"Native sale total candidate: offset=%03x name=%s pos=(%.4f,%.4f)",f.off,f.name.c_str(),f.x,f.y);Log(line);
+        }
+        sprintf_s(line,"Native sale total anchors=(%.4f,%.4f)/(%.4f,%.4f) label=%d value=%d",q.x,q.y,v.x,v.y,choice.label,choice.value);Log(line);
+    }
+    if(choice.value<0){return;} // Never fall back to the misplaced warning.
+    const std::wstring money=FormatSaleMoney(total);
+    void* value=fields[choice.value].p;
+    if(choice.label>=0){
+        void* label=fields[choice.label].p;
+        if(!SetText(label,L"Total:")||!SetText(value,money.c_str()))return;
+        saleTotalLabel=label;ControlOp(label,1,0,0);
+    }else{
+        const std::wstring text=L"Total: "+money;
+        if(!SetText(value,text.c_str()))return;
+    }
+    saleTotalValue=value;ControlOp(value,1,0,0);
+}
+
 static void PaintActionCenter(void* self,const StockKey& k){
+    saleTotalLabel=saleTotalValue=nullptr;
     wanted=k;
     int max=TransferLimit(self,k);
     transferMaximum=max;
@@ -977,10 +1106,8 @@ static void PaintActionCenter(void* self,const StockKey& k){
         WriteUi<unsigned>(self,0x988,transferAmount);
         wchar_t q[32]={};swprintf_s(q,L"%u",transferAmount);UiText(self,0x9cc,q);
         ControlOp(Read<void*>(self,0x9cc),0x43,max>1?1:0,max>1?8:0);
-        if(sale){
-            wchar_t total[96]={};swprintf_s(total,L"Total: $%lld",(long long)k.price*transferAmount);
-            UiText(self,0x9d4,total);UiVisible(self,0x9d4,true);
-        }else UiVisible(self,0x9d4,false);
+        UiVisible(self,0x9d4,false);
+        if(sale)PaintNativeSaleTotal(self,(long long)k.price*transferAmount);
     }else if(chosen||sale){
         const wchar_t* statusText=uncertain?L"Check warehouse before retrying.":
             !transferError.empty()?transferError.c_str():
@@ -1139,8 +1266,20 @@ static bool TestTransferInput(){
     input.Note(1500);
     return input.Poll(true,false,1510)&&!input.Poll(true,false,1520);
 }
+static bool TestNativeTotalRow(){
+    std::vector<TotalField> f(4);
+    f[0].x=-0.5f;f[0].y=0.5f;f[0].name="price";
+    f[1].x=0.1f;f[1].y=0.5f;f[1].name="pricevalue";
+    f[2].x=-0.5f;f[2].y=-0.2f;f[2].name="total";
+    f[3].x=0.1f;f[3].y=-0.2f;f[3].name="totalvalue";
+    TotalChoice row=ChooseTotalRow(f,-0.5f,0.0f,0.1f);
+    if(row.label!=2||row.value!=3||FormatSaleMoney(1808136)!=L"$1,808,136")return false;
+    f.erase(f.begin()+2);
+    row=ChooseTotalRow(f,-0.5f,0.0f,0.1f);
+    return row.label==-1&&row.value==2&&FormatSaleMoney(0)==L"$0";
+}
 static int PairTest(){
-    if(!TestTransferInput())return 0;
+    if(!TestTransferInput()||!TestNativeTotalRow())return 0;
     const std::wstring id=L"0123456789abcdef0123456789abcdef",p=L"WH2|"+id+L"|";
     StockKey k;k.dealer=reinterpret_cast<void*>(1);k.good=101;k.arch=1007;k.baseId=12;k.cash=2684;k.price=66;
     requested=k;request=id;busyRequest=true;actionRequest=false;DropOffer();
