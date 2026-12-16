@@ -1,0 +1,21 @@
+name: FLNativeUI Designer
+on:
+  push:
+    branches: [flnativeui-designer-v01]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile x86 and test WinForms editor
+        shell: cmd
+        run: call Designer\build.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FLNativeUI-Designer-0.1-x86
+          path: Designer/
