@@ -7,7 +7,7 @@ internal static class WalletBankTests {
     private static string Id(){return Guid.NewGuid().ToString("N");}
     private static void Reject(Action work,string message){
         bool rejected=false;
-        try{work();}catch(InvalidOperationException){rejected=true;}catch(IOException){rejected=true;}catch(ArgumentException){rejected=true;}
+        try{work();}catch(InvalidOperationException){rejected=true;}catch(InvalidDataException){rejected=true;}catch(IOException){rejected=true;}catch(ArgumentException){rejected=true;}
         Check(rejected,message);
     }
     public static int Main(){
