@@ -520,6 +520,66 @@ int main(int argc,char** argv) {
     if(!user(42,L"/wh pending")||control(reinterpret_cast<void*>(2),L"cswarehousepending")||
        !control(reinterpret_cast<void*>(1),L"cswarehousepending"))return 112;
     if(readText("console-output.txt").find("Prepared warehouse transfers: 1")==std::string::npos)return 113;
+    // Wallet.NET independent bank: real plugin callbacks, mock native save.
+    auto walletReply=reinterpret_cast<const wchar_t*(__cdecl*)()>(GetProcAddress(hook,"BridgeWalletReply"));
+    auto walletClear=reinterpret_cast<void(__cdecl*)()>(GetProcAddress(hook,"BridgeWalletClearReply"));
+    auto walletFail=reinterpret_cast<void(__cdecl*)(int)>(GetProcAddress(hook,"BridgeWalletFailSave"));
+    if(!walletReply||!walletClear||!walletFail)return 176;
+    whMode(1);location(12,77);
+    auto askWallet=[&](const std::wstring& command)->std::wstring{
+        walletClear();
+        if(!user(42,command.c_str()))return L"";
+        return walletReply();
+    };
+    auto getWalletQuote=[&](const std::wstring& command)->std::wstring{
+        Sleep(550);
+        auto text=askWallet(command);
+        auto i=text.find(L"/wallet confirm ");
+        if(i==std::wstring::npos)return L"";
+        return text.substr(i+16,32);
+    };
+    auto confirmWallet=[&](const std::wstring& token)->std::wstring{
+        if(token.size()!=32)return L"";
+        return askWallet(L"/wallet confirm "+token);
+    };
+    if(argc==1){
+        fixtureSetCash(1000);whMode(1);
+        if(getWalletQuote(L"/wallet deposit 1001").size()||cashCount()!=1000)return 177;
+        if(getWalletQuote(L"/wallet withdraw 1").size()||cashCount()!=1000)return 178;
+        auto t=getWalletQuote(L"/wallet deposit 100");
+        if(confirmWallet(t).find(L"OK Deposited")==std::wstring::npos||cashCount()!=900)return 179;
+        if(confirmWallet(t).find(L"OK Deposited")!=std::wstring::npos||cashCount()!=900)return 180;
+        t=getWalletQuote(L"/wallet withdraw 25");
+        if(confirmWallet(t).find(L"OK Withdrew")==std::wstring::npos||cashCount()!=925)return 181;
+        t=getWalletQuote(L"/wallet deposit 1");fixtureSetCash(926);
+        if(confirmWallet(t).find(L"OK Deposited")!=std::wstring::npos||cashCount()!=926)return 182;
+        location(0,77);
+        if(getWalletQuote(L"/wallet deposit 1").size())return 183;
+        location(12,77);whMode(2);
+        for(int i=0;i<3;i++){
+            fixtureSetCash(2147483647);
+            t=getWalletQuote(L"/wallet deposit all");
+            if(confirmWallet(t).find(L"OK Deposited")==std::wstring::npos||cashCount()!=0)return 184;
+        }
+        if(askWallet(L"/wallet").find(L"6,442,451,016")==std::wstring::npos)return 185;
+        fixtureSetCash(2147483637);
+        if(getWalletQuote(L"/wallet withdraw 11").size()||cashCount()!=2147483637)return 186;
+        t=getWalletQuote(L"/wallet withdraw max");
+        if(confirmWallet(t).find(L"OK Withdrew")==std::wstring::npos||cashCount()!=2147483647)return 187;
+        if(getWalletQuote(L"/wallet withdraw 2147483648").size())return 188;
+        fixtureSetCash(1000);
+        t=getWalletQuote(L"/wallet deposit 20");
+        walletFail(2);
+        if(confirmWallet(t).find(L"uncertain")==std::wstring::npos||cashCount()!=980)return 189;
+        if(getWalletQuote(L"/wallet deposit 1").size()||cashCount()!=980)return 190;
+        puts("PASS: Wallet bank deposits, withdrawals, stale/duplicate quotes, dock restriction, >UInt32 balance, native headroom, FLS1 and unresolved save failure");
+    }else{
+        int beforeBank=cashCount();
+        auto text=askWallet(L"/wallet");
+        if(text.find(L"LOCKED; pending")==std::wstring::npos||text.find(L"6,442,451,006")==std::wstring::npos)return 191;
+        if(getWalletQuote(L"/wallet withdraw 1").size()||cashCount()!=beforeBank)return 192;
+        puts("PASS: Wallet bank durable pending lock across process restart; no automatic native mutation");
+    }
     puts("PASS: CLR, source compiler, commands, 100 API operations, event and cancellation tests, timers, server-thread queue");
     return 0;
 }
