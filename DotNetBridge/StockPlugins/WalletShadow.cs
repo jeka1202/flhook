@@ -159,7 +159,7 @@ public sealed class WalletShadow : Plugin {
     private int cursor;
     private long nextRoster,errors,changes,gaps,quarantines,nextErrorLog;
     private ulong testExtra;
-    private bool enabled;
+    private bool enabled,started;
     private static string N(long value){return value.ToString(Inv);}
     private static string U(ulong value){return value.ToString(Inv);}
     private static string Csv(string text){
@@ -177,6 +177,17 @@ public sealed class WalletShadow : Plugin {
                     !UInt64.TryParse(value,NumberStyles.None,Inv,out testExtra))throw new InvalidDataException("Invalid simulation_extra");
             }
             if(!enabled){Log("Wallet shadow disabled.");return;}
+            // The runtime activates a candidate generation before unloading
+            // the previous one. Open the exclusive writer on the first game
+            // callback, after the old generation has released its journal.
+            Log("Wallet shadow configured; journal opens on first game callback.");
+        }catch(Exception e){Stop("configuration: "+e.Message);}
+    }
+    private bool EnsureStarted(){
+        if(!enabled)return false;
+        if(started)return ledger!=null;
+        started=true;
+        try{
             Directory.CreateDirectory(DataDirectory);
             ledger=new WalletShadowLedger(Path.Combine(DataDirectory,"shadow-v02.journal"));
             string suffix=DateTime.UtcNow.ToString("yyyyMMdd-HHmmss",Inv)+"-"+Guid.NewGuid().ToString("N").Substring(0,8);
@@ -185,7 +196,8 @@ public sealed class WalletShadow : Plugin {
             ranks.Flush();
             DumpRankConfiguration(suffix);
             Log("Wallet.NET v0.2 SHADOW ONLY; simulation_extra="+U(testExtra)+" for new identities only. Native cash/rank unchanged.");
-        }catch(Exception e){Stop("startup: "+e.Message);}
+            return true;
+        }catch(Exception e){Stop("startup: "+e.Message);return false;}
     }
     private void Stop(string reason){
         enabled=false;
@@ -258,7 +270,7 @@ public sealed class WalletShadow : Plugin {
         ranks.Flush();
     }
     private void Sample(uint id,string source,bool forceRank){
-        if(!enabled||id==0||id>249)return;
+        if(id==0||id>249||!EnsureStarted())return;
         Player player;string name;int cash;
         try{
             player=Server.GetPlayer(id);name=player.Name;
@@ -290,7 +302,7 @@ public sealed class WalletShadow : Plugin {
     }
     [Every(250)]
     public void Poll(){
-        if(!enabled)return;
+        if(!EnsureStarted())return;
         long now=clock.ElapsedMilliseconds;
         if(now>=nextRoster){
             nextRoster=now+1000;
@@ -322,7 +334,7 @@ public sealed class WalletShadow : Plugin {
     }
     [Command("walletshadow")]
     public void Command(Player p,string args){
-        if(!enabled){p.Reply("Wallet shadow diagnostics disabled.");return;}
+        if(!EnsureStarted()){p.Reply("Wallet shadow diagnostics disabled.");return;}
         Sample(p.Id,"manual",true);
         Pilot pilot;
         if(!enabled||!pilots.TryGetValue(p.Id,out pilot)){p.Reply("Wallet shadow identity unavailable.");return;}
