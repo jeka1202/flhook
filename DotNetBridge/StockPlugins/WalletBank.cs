@@ -466,7 +466,7 @@ public sealed class WalletBank : Plugin {
         var pilots=new List<KeyValuePair<PlayerInfo,Identity>>();
         foreach(var info in Server.Players){
             if(info.Id==p.Id||info.Id<1||info.Id>249)continue;
-            try{var other=GetIdentity(Server.GetPlayer(info.Id),true);if(other.Key!=id.Key)pilots.Add(new KeyValuePair<PlayerInfo,Identity>(info,other));}catch{}
+            try{var other=GetIdentity(Server.GetPlayer(info.Id),false);if(other.Key!=id.Key)pilots.Add(new KeyValuePair<PlayerInfo,Identity>(info,other));}catch{}
         }
         pilots.Sort((a,b)=>StringComparer.OrdinalIgnoreCase.Compare(a.Value.Name,b.Value.Name));
         int from=page*5,count=Math.Max(0,Math.Min(5,pilots.Count-from));
@@ -495,7 +495,7 @@ public sealed class WalletBank : Plugin {
         // Preflight both accounts before any journal or engine mutation.
         if(!fromBank)ConfirmSave(p,a,ca);
         if(!toBank)ConfirmSave(target,b,cb);
-        if(!Same(a,GetIdentity(p,true))||!Same(b,GetIdentity(target,true))||p.Cash!=ca||target.Cash!=cb)throw new InvalidOperationException("Pilot or balance changed");
+        if(!Same(a,GetIdentity(p,true))||!Same(b,GetIdentity(target,!toBank))||p.Cash!=ca||target.Cash!=cb)throw new InvalidOperationException("Pilot or balance changed");
         try{
             var tx=ledger.PreparePeer(req,a.Key,b.Key,a.Name,b.Name,fromBank,toBank,ca,cb,amount);
             if(!fromBank){p.AddCash(checked(tx.AfterA-tx.NativeA));ConfirmSave(p,a,tx.AfterA);}
@@ -533,7 +533,7 @@ public sealed class WalletBank : Plugin {
             uint recipient;
             if(parts[1]=="peer"&&parts.Length==8&&UInt32.TryParse(parts[3],NumberStyles.None,Inv,out recipient)&&recipient>=1&&recipient<=249&&
                 (parts[5]=="L"||parts[5]=="E")&&(parts[6]=="L"||parts[6]=="E")&&UInt64.TryParse(parts[7],NumberStyles.None,Inv,out amount)){
-                var other=Server.GetPlayer(recipient);var b=GetIdentity(other,true);
+                var other=Server.GetPlayer(recipient);var b=GetIdentity(other,parts[6]=="L");
                 if(parts[4]!=b.Key)throw new InvalidOperationException("Recipient changed; refresh");
                 UiPeer(p,req,id,other,b,parts[5]=="E",parts[6]=="E",amount);return;
             }

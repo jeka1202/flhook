@@ -136,7 +136,7 @@ static void WbPaint(void* root){
     WbText(root,"WB4_amount",-1.60f,-0.01f,3.0f,L"Amount [type digits]: "+wbAmount+L"_");
     WbChoice(root,"WB4_toL","WB4_toLt",-1.60f,-0.17f,L"To Local Wallet",1.35f);
     WbChoice(root,"WB4_toE","WB4_toEt",0.05f,-0.17f,L"To Extended Wallet",1.35f);
-    WbText(root,"WB4_pilots",-1.60f,-0.34f,3.0f,L"Docked pilots  |  Page "+std::to_wstring(wbPage+1));
+    WbText(root,"WB4_pilots",-1.60f,-0.34f,3.0f,L"Online pilots  |  Page "+std::to_wstring(wbPage+1));
     for(int i=0;i<5;i++){
         char b[32],t[32];sprintf_s(b,"WB4_p%d",i);sprintf_s(t,"WB4_pt%d",i);
         std::wstring label=i<(int)wbRows.size()?(i==wbSelected?L"> ":L"  ")+wbRows[i].name:L"";
