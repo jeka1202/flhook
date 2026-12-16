@@ -1,0 +1,73 @@
+using System;
+using System.IO;
+using System.Text;
+
+internal static class WalletBankTests {
+    private static void Check(bool ok,string what){if(!ok)throw new Exception(what);}
+    private static string Id(){return Guid.NewGuid().ToString("N");}
+    private static void Reject(Action work,string message){
+        bool rejected=false;
+        try{work();}catch(InvalidOperationException){rejected=true;}catch(IOException){rejected=true;}catch(ArgumentException){rejected=true;}
+        Check(rejected,message);
+    }
+    public static int Main(){
+        int n;ulong b;
+        Check(WalletBankLedger.Plan(true,Int32.MaxValue,UInt64.MaxValue-(ulong)Int32.MaxValue,Int32.MaxValue,out n,out b)&&n==0&&b==UInt64.MaxValue,"deposit UInt64 max");
+        Check(!WalletBankLedger.Plan(true,1,UInt64.MaxValue,1,out n,out b),"bank overflow");
+        Check(!WalletBankLedger.Plan(true,0,0,1,out n,out b),"insufficient game funds");
+        Check(!WalletBankLedger.Plan(true,-1,0,1,out n,out b),"negative native");
+        Check(!WalletBankLedger.Plan(false,0,10,11,out n,out b),"insufficient bank");
+        Check(!WalletBankLedger.Plan(false,Int32.MaxValue,100,1,out n,out b),"stock headroom");
+        Check(!WalletBankLedger.Plan(false,0,UInt64.MaxValue,2147483648UL,out n,out b),"signed boundary");
+        Check(!WalletBankLedger.Plan(true,100,0,0,out n,out b),"zero");
+        Check(WalletBankLedger.Plan(false,0,UInt64.MaxValue,Int32.MaxValue,out n,out b)&&n==Int32.MaxValue&&b==UInt64.MaxValue-(ulong)Int32.MaxValue,"max withdrawal");
+        string root=Path.Combine(Path.GetTempPath(),"walletbank-"+Id());Directory.CreateDirectory(root);
+        try{
+            string path=Path.Combine(root,"test.journal"),a=WalletBankLedger.Hash("pilot A"),c=WalletBankLedger.Hash("pilot B");
+            string first=Id(),withdraw=Id(),aborted=Id();
+            Reject(()=>{using(var l=new WalletBankLedger(path)){}}, "missing ledger auto-created");
+            WalletBankLedger.Initialize(path);
+            Reject(()=>WalletBankLedger.Initialize(path),"overwrite allowed");
+            using(var l=new WalletBankLedger(path)){
+                var tx=l.Prepare(first,a,"Pilot A",true,100,0,50);
+                Check(tx.NativeAfter==50&&tx.BankAfter==50&&l.Balance(a)==0&&l.Pending(a)!=null,"prepare must not credit bank");
+                Reject(()=>l.Prepare(Id(),a,"Pilot A",true,100,0,1),"parallel operation");
+                l.Finish(first,true,"verified");
+                Check(l.Balance(a)==50&&l.Balance(c)==0&&l.Pending(a)==null,"commit and isolation");
+                Reject(()=>l.Finish(first,true,"replay"),"duplicate commit");
+                Reject(()=>l.Prepare(first,a,"Pilot A",true,100,50,1),"duplicate ticket");
+                // Three additional max deposits (independent legitimate game receipts).
+                for(int i=0;i<3;i++){
+                    string id=Id();l.Prepare(id,a,"Pilot A",true,Int32.MaxValue,l.Balance(a),Int32.MaxValue);l.Finish(id,true,"verified");
+                }
+                Check(l.Balance(a)==6442450991UL,"balance > UInt32");
+                l.Prepare(withdraw,a,"Pilot A",false,0,l.Balance(a),1000);
+            }
+            using(var l=new WalletBankLedger(path)){
+                Check(l.Balance(a)==6442450991UL&&l.Pending(a).Id==withdraw,"durable pending withdrawal");
+                Reject(()=>l.Prepare(Id(),a,"Pilot A",false,0,l.Balance(a),1),"pending lock after restart");
+                l.Finish(withdraw,true,"offline evidence");
+                Check(l.Balance(a)==6442449991UL,"withdraw commit");
+                l.Prepare(aborted,c,"Pilot B",true,123,0,123);
+                l.Finish(aborted,false,"verified no native change");
+                Check(l.Balance(c)==0&&l.Pending(c)==null,"abort");
+            }
+            using(var l=new WalletBankLedger(path))Check(l.Balance(a)==6442449991UL&&l.Balance(c)==0,"replay");
+            string partial=Path.Combine(root,"partial.journal");File.Copy(path,partial);File.AppendAllText(partial,"incomplete");
+            Reject(()=>{using(var l=new WalletBankLedger(partial)){}}, "torn tail accepted");
+            string corrupt=Path.Combine(root,"corrupt.journal");
+            File.WriteAllText(corrupt,File.ReadAllText(path).Replace("|6442449991|","|6442449992|"));
+            Reject(()=>{using(var l=new WalletBankLedger(corrupt)){}}, "corrupt checksum accepted");
+            string save=Path.Combine(root,"pilot.fl");
+            byte[] raw=Encoding.ASCII.GetBytes("[Player]\r\nname = CI Pilot\r\nmoney = 12345\r\nship_archetype = 999\r\n");
+            File.WriteAllBytes(save,raw);Check(WalletBank.ReadSavedCash(save)==12345,"plain save");
+            byte[] encoded=new byte[raw.Length+4];Array.Copy(Encoding.ASCII.GetBytes("FLS1"),encoded,4);
+            for(int i=0;i<raw.Length;i++)encoded[i+4]=(byte)(raw[i]^((("Gene"[i%4]+i)&255)|128));
+            File.WriteAllBytes(save,encoded);Check(WalletBank.ReadSavedCash(save)==12345,"FLS1 save");
+            File.WriteAllText(save,"[Player]\r\nname=x\r\nship_archetype=999\r\nmoney=1\r\nmoney=2\r\n");
+            Reject(()=>WalletBank.ReadSavedCash(save),"ambiguous cash accepted");
+            Console.WriteLine("PASS: exact UInt64 bounds, multi-billion savings, replay protection, durable pending, manual resolution, save validation and corruption detection.");
+            return 0;
+        }finally{Directory.Delete(root,true);}
+    }
+}
