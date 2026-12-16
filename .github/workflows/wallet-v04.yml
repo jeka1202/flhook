@@ -1,4 +1,4 @@
-name: Wallet.NET v0.4.1 x86 candidate
+name: Wallet.NET v0.4.2 x86 candidate
 on:
   push:
     branches: [dotnet-wallet-bank-v04]
@@ -42,6 +42,6 @@ jobs:
           copy /Y WalletClient\README_V04_RU.md WalletClient\dist\ || exit /b 1
       - uses: actions/upload-artifact@v4
         with:
-          name: Wallet.NET-v0.4.1-client-server-x86-candidate
+          name: Wallet.NET-v0.4.2-client-server-x86-candidate
           path: WalletClient/dist/
           if-no-files-found: error

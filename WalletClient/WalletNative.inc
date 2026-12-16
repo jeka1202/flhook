@@ -12,7 +12,9 @@ static int wbPage=0,wbSelected=-1,wbCount=0;
 static ULONGLONG wbAt=0,wbRefreshAt=0,wbConfirmAt=0,wbClickAt=0;
 static void* wbRoot=nullptr;
 static unsigned wbBase=0;
-static TransferInputEdge wbEdge;
+static TransferInputEdge wbEdge,wbAuditEdge;
+static ULONGLONG wbAuditUntil=0;
+static unsigned wbAuditEvents=0;
 struct WbHidden{void* p;void* parent;std::string name;unsigned char flags;};
 static bool wbPaintLogged=false;
 static std::vector<WbHidden> wbHidden;
@@ -147,11 +149,11 @@ static void WbButton(void* root,const char* name,float x,float y){
         p=reinterpret_cast<ButtonFactory>(0x5a0c90)(root,name,"Interface\\NeuroNet\\Inventory\\INV_buyarrow.3db",nullptr,"ui_select_item",nullptr,pos,nullptr,size,false,false,false,false,0,0,0);}
     if(!p||Read<uintptr_t>(p,0)!=buttonTable||Read<void*>(p,4)!=root)throw 2;WbVisible(p,true);
 }
-// Coordinate mapping measured from the 800x600 live screenshot. Native
-// text and model buttons have different origins; give each its own transform.
+// Both control factories use the same origin; text is additionally centered
+// inside its width. Verified against the two 800x600 live screenshots.
 // Reference coordinates preserve relative spacing on the same aspect ratio.
 static float WbTextX(float center,float width){return (center-182.0f-166.5f*width)/333.0f;}
-static float WbButtonX(float center){return (center-733.0f)/333.0f;}
+static float WbButtonX(float center){return (center-182.0f)/333.0f;}
 static float WbY(float y){return (220.0f-y)/333.0f;}
 static void WbLabel(void* root,const char* name,float center,float y,float pxWidth,const std::wstring& value){
     float w=pxWidth/333.0f;WbText(root,name,WbTextX(center,w),WbY(y),w,value);
@@ -201,7 +203,7 @@ static bool WbMessage(MSG* m){
     }
     if(m->message==WM_KEYDOWN){
         const auto key=m->wParam;
-        if(key==VK_F8)return true;
+        if(key==VK_F8||key==VK_F10)return true;
         if(key==VK_RETURN||key=='L'||key=='E'||key=='S'||key=='D'||key=='R'||key==VK_UP||key==VK_DOWN||key==VK_PRIOR||key==VK_NEXT){
             if(!wbPending&&!wbUncertain&&!(m->lParam&(1ul<<30))){
                 if(key=='L')WbOwn(false);else if(key=='E')WbOwn(true);
@@ -220,7 +222,19 @@ static bool WbMessage(MSG* m){
     }
     return false;
 }
+static void WbAuditEvent(void* self,int op,unsigned sender){
+    if(GetTickCount64()>wbAuditUntil||wbAuditEvents>=100||!(op==0x1a||op==0x26||op==0x3e||op==0x45))return;
+    ++wbAuditEvents;
+    char line[160]={};char name[65]={};
+    unsigned budget=512;for(void* p=Read<void*>(self,0x0c);p&&budget;--budget){
+        if(Read<void*>(p,4)!=self)break;
+        if(sender==(unsigned)p){strncpy_s(name,LowerName(p).c_str(),_TRUNCATE);break;}
+        void* next=Read<void*>(p,8);if(next==p)break;p=next;
+    }
+    sprintf_s(line,"UIAUDIT event op=%02x control=%s (text/value omitted)",op,name[0]?name:"unknown");Log(line);
+}
 static bool WbEvent(void* self,int op,unsigned sender,unsigned value){
+    if(self==wbRoot&&wbAuditUntil)WbAuditEvent(self,op,sender);
     if(!wbActive||self!=wbRoot)return false;
     if(!Root(self)||!(Read<unsigned char>(self,0x6c)&1)||Read<unsigned>(self,0x978)!=1)return true;
     if((op==0x1a||op==0x26)&&sender){
@@ -239,16 +253,57 @@ static bool WbEvent(void* self,int op,unsigned sender,unsigned value){
     }
     return true;
 }
+// Read-only live catalog. Names and widget vtables are useful; do not dump
+// widget text, input buffers, player identity, network or transaction data.
+static void WbAuditOne(const char* scope,void* p,unsigned depth,unsigned field=0){
+    if(!p)return;
+    const auto type=Read<uintptr_t>(p,0);
+    const char* kind=type==textTable?"text":type==buttonTable?"button":type==dealerTable?"dealer":type==inventoryTable?"inventory":"unidentified";
+    std::string name=LowerName(p);
+    Vec v=Read<Vec>(p,0xa8);
+    char line[300]={};
+    sprintf_s(line,"UIAUDIT scope=%s depth=%u field=%03x name=%s class=%s vtable=%08x flags=%02x raw_a8=(%.5f,%.5f,%.5f)",scope,depth,field,name.c_str(),kind,(unsigned)type,Read<unsigned char>(p,0x6c),v.x,v.y,v.z);
+    Log(line);
+}
+static void WbAuditTree(const char* scope,void* p,unsigned depth,unsigned& budget){
+    if(!p||!budget||depth>7)return;
+    --budget;WbAuditOne(scope,p,depth);
+    void* c=Read<void*>(p,0x0c);
+    for(unsigned i=0;c&&budget&&i<256;i++){
+        if(Read<void*>(c,4)!=p)break;
+        WbAuditTree(scope,c,depth+1,budget);
+        void* next=Read<void*>(c,8);if(next==c)break;c=next;
+    }
+}
+static void WbAuditCapture(void* root){
+    char line[200]={};RECT rc={};GetClientRect(GetForegroundWindow(),&rc);
+    sprintf_s(line,"=== UIAUDIT v0.4.2 F10 wallet=%u client=%ldx%ld mode=%u ===",wbActive?1:0,rc.right-rc.left,rc.bottom-rc.top,Read<unsigned>(root,0x978));Log(line);
+    unsigned budget=700;WbAuditTree("dealer",root,0,budget);
+    const unsigned fields[]={0x3d0,0x4d8,0x9a0,0x9a4,0x9a8,0x9ac,0x9b0,0x9b4,0x9b8,0x9bc,0x9c0,0x9c4,0x9c8,0x9cc,0x9d0,0x9d4,0x9d8};
+    for(unsigned off:fields)WbAuditOne("dealer-field",Read<void*>(root,off),1,off);
+    void* linked=Read<void*>(root,0x974);
+    if(linked&&Read<uintptr_t>(linked,0)==inventoryTable&&Read<void*>(linked,0x360)==root){
+        budget=700;WbAuditTree("linked-inventory",linked,0,budget);
+        WbAuditOne("inventory-field",Read<void*>(linked,0x3d0),1,0x3d0);
+    }
+    Log("=== UIAUDIT END ===");
+    wbAuditUntil=GetTickCount64()+30000;wbAuditEvents=0;
+}
+static void WbAuditProtected(void* root){
+    __try{WbAuditCapture(root);}
+    __except(EXCEPTION_EXECUTE_HANDLER){Log("UIAUDIT stopped at unreadable control; wallet unaffected.");}
+}
 static bool WbPre(void* self){
     if(wbFault||!Root(self))return false;
     unsigned b=*reinterpret_cast<const unsigned*>(0x66873c);
-    if(wbRoot!=self||wbBase!=b){if(wbPending&&wbAction)wbUncertain=true;WbCloseRequest();wbHidden.clear();wbRoot=self;wbBase=b;wbActive=false;wbValid=false;wbEdge.Reset();}
+    if(wbRoot!=self||wbBase!=b){if(wbPending&&wbAction)wbUncertain=true;WbCloseRequest();wbHidden.clear();wbRoot=self;wbBase=b;wbActive=false;wbValid=false;wbEdge.Reset();wbAuditEdge.Reset();wbAuditUntil=0;}
     WbRestore(self);
     if(!(Read<unsigned char>(self,0x6c)&1)||Read<unsigned>(self,0x978)!=1){
         if(wbActive){WbHideOwn(self);wbActive=false;wbValid=false;if(wbPending&&wbAction)wbUncertain=true;WbCloseRequest();}
         return false;
     }
     AttachTransferKeyHook();transferKeyArmed=true;
+    if(wbAuditEdge.Poll(OwnForeground(),(GetAsyncKeyState(VK_F10)&0x8000)!=0,GetTickCount64()))WbAuditProtected(self);
     if(wbEdge.Poll(OwnForeground(),(GetAsyncKeyState(VK_F9)&0x8000)!=0,GetTickCount64())){
         if(wbActive){if(!wbPending||!wbAction){wbActive=false;WbHideOwn(self);WbCloseRequest();wbValid=false;Log("Wallet F9 closed; stock controls restored.");}}
         else if(!busyRequest||!actionRequest){
