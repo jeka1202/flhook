@@ -18,10 +18,16 @@ extern "C" __declspec(dllexport) int __cdecl BridgeFixtureCash(){return cash;}
 // Smoke engine only: simulate native money changes, without managed callbacks.
 extern "C" __declspec(dllexport) void __cdecl BridgeFixtureSetCash(int value){cash=value;}
 static float rep=0.25f;
+static int bankSaveCountdown=0;
+static std::wstring walletReply;
+extern "C" __declspec(dllexport) void __cdecl BridgeWalletFailSave(int n){bankSaveCountdown=n;}
+extern "C" __declspec(dllexport) const wchar_t* __cdecl BridgeWalletReply(){return walletReply.c_str();}
+extern "C" __declspec(dllexport) void __cdecl BridgeWalletClearReply(){walletReply.clear();}
 typedef const std::wstring& WS;
 __declspec(dllexport) void PrintUserCmdText(unsigned client,std::wstring format,...) {
     va_list args;va_start(args,format);
     const wchar_t* value=va_arg(args,const wchar_t*);va_end(args);
+    if(value){walletReply+=value;walletReply+=L"\n";}
     replied=replied||(client==42&&format==L"%ls"&&value&&wcscmp(value,L"C# plugin works! Client ID: 42")==0);
     extPassed=extPassed||(value&&wcscmp(value,L"Extended tests passed")==0);
     reloadOne=reloadOne||(value&&wcscmp(value,L"reload v1")==0);
@@ -54,6 +60,7 @@ extern "C" __declspec(dllexport) const wchar_t* __cdecl BridgeWarehouseFrames(){
 extern "C" __declspec(dllexport) void __cdecl BridgeWarehouseClearFrames(){warehouseFrames.clear();}
 static int One(WS){return 0;}
 static int WarehouseSave(WS){
+    if(bankSaveCountdown>0&&--bankSaveCountdown==0)return 3;
     if(!warehouseMode)return 0;
     char text[512];sprintf_s(text,"[Player]\r\nname = CI Pilot\r\nmoney = %d\r\nship_archetype = 999\r\ntstamp = 0,0\r\n",cash);
     if(warehouseCount>0){char cargo[100];sprintf_s(cargo,"cargo = 1005, %d, , , 0\r\n",warehouseCount);strcat_s(text,cargo);}
