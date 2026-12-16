@@ -165,6 +165,7 @@ static bool WbMessage(MSG* m){
 }
 static bool WbEvent(void* self,int op,unsigned sender,unsigned value){
     if(!wbActive||self!=wbRoot)return false;
+    if(!Root(self)||!(Read<unsigned char>(self,0x6c)&1)||Read<unsigned>(self,0x978)!=1)return true;
     if((op==0x1a||op==0x26)&&sender){
         // Only compare against known current children; never dereference an
         // arbitrary event sender. Suppress all original trader actions.
@@ -190,7 +191,7 @@ static bool WbPre(void* self){
         if(wbActive){WbHideOwn(self);wbActive=false;wbValid=false;if(wbPending&&wbAction)wbUncertain=true;WbCloseRequest();}
         return false;
     }
-    AttachTransferKeyHook();
+    AttachTransferKeyHook();transferKeyArmed=true;
     if(wbEdge.Poll(OwnForeground(),(GetAsyncKeyState(VK_F9)&0x8000)!=0,GetTickCount64())){
         if(wbActive){if(!wbPending||!wbAction){wbActive=false;WbHideOwn(self);WbCloseRequest();wbValid=false;}}
         else if(!busyRequest||!actionRequest){

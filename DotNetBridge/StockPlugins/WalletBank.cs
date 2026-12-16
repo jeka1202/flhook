@@ -254,7 +254,7 @@ public sealed class WalletBank : Plugin {
     private readonly Dictionary<uint,long> lastRequest=new Dictionary<uint,long>();
     private readonly HashSet<string> busy=new HashSet<string>(StringComparer.Ordinal);
     private WalletBankLedger ledger;
-    private bool enabled,started,autoInitialize=true;
+    private bool enabled,started,autoInitialize=false;
     private sealed class Identity {
         public string Key,Name,Path;
         public uint Base;
@@ -287,9 +287,32 @@ public sealed class WalletBank : Plugin {
             string path=Path.Combine(DataDirectory,WalletBankLedger.FileName);
             WalletBankLedger.EnsureInitialized(path,autoInitialize);
             ledger=new WalletBankLedger(path);
-            Log("Wallet.NET v0.4 bank ready. Pending operations: "+ledger.PendingAll().Length);
+            RecoverOnStartup();
+            foreach(var t in ledger.PeerPending())Log("Pending peer "+t.Id+" "+t.NameA+" -> "+t.NameB+" amount="+t.Amount+" native A "+t.NativeA+" -> "+t.AfterA+" native B "+t.NativeB+" -> "+t.AfterB);
+            Log("Wallet.NET v0.4 bank ready. Pending operations: "+ledger.PendingAll().Length+"; peer: "+ledger.PeerPending().Length);
             return true;
-        }catch(Exception e){Disable("journal open failed; initialize offline on first install only: "+e.Message);return false;}
+        }catch(Exception e){Disable("journal open failed; restore existing journal or enable auto_initialize only on a verified first install: "+e.Message);return false;}
+    }
+    // Local administrator recovery, deliberately never a player command.
+    // The operator must first verify/repair native saves offline. This only
+    // records the bank-side decision, never repeats native AddCash.
+    private void RecoverOnStartup(){
+        string path=Path.Combine(DataDirectory,"recovery.request");
+        if(!File.Exists(path))return;
+        if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0||new FileInfo(path).Length>2048)
+            throw new IOException("Invalid recovery request file");
+        string[] lines=File.ReadAllLines(path,new UTF8Encoding(false,true));
+        if(lines.Length!=3||!RequestId(lines[0])||(lines[1]!="commit"&&lines[1]!="abort")||
+            lines[2].Trim().Length<8||lines[2].Length>480)throw new IOException("Invalid recovery request format");
+        string id=lines[0],decision=lines[1],reason="administrator offline review: "+lines[2].Trim();
+        string receipt=Path.Combine(DataDirectory,"recovery-"+id+".applied");
+        if(File.Exists(receipt))throw new IOException("Recovery receipt already exists; examine journal");
+        bool found=false;
+        foreach(var peer in ledger.PeerPending())if(peer.Id==id){ledger.FinishPeer(id,decision=="commit",reason);found=true;break;}
+        if(!found)foreach(var tx in ledger.PendingAll())if(tx.Id==id){ledger.Finish(id,decision=="commit",reason);found=true;break;}
+        if(!found)throw new IOException("Recovery transaction not pending; examine journal");
+        File.Move(path,receipt);
+        Log("Wallet administrator resolution recorded "+id+" "+decision);
     }
     private void Disable(string reason){
         enabled=false;quotes.Clear();
@@ -461,8 +484,8 @@ public sealed class WalletBank : Plugin {
         quotes[p.Id]=new Quote{Pilot=id,Token=req,Deposit=deposit,Amount=amount,Bank=bank,Native=native,Until=clock.ElapsedMilliseconds+30000};
         Execute(p,req);
         if(ledger==null||ledger.Locked(id.Key)){Frame(p,req,"UNCERTAIN",B64("Do not retry; contact administrator"));return;}
-        if(!ledger.Used(req)||ledger.Balance(id.Key)!=next||p.Cash!=after)throw new InvalidOperationException("Transfer not committed");
-        Frame(p,req,"OK",B64("Transfer completed"));
+        if(!ledger.Used(req)||ledger.Balance(id.Key)!=next)throw new InvalidOperationException("Transfer not committed");
+        try{Frame(p,req,"OK",B64("Transfer completed"));}catch{Log("Own transfer committed; UI delivery failed "+req);}
     }
     private void UiPeer(Player p,string req,Identity a,Player target,Identity b,bool fromBank,bool toBank,ulong amount){
         if(p.Id==target.Id||a.Key==b.Key||ledger.Used(req)||ledger.Locked(a.Key)||ledger.Locked(b.Key))throw new InvalidOperationException("Duplicate, self-transfer or locked wallet");
@@ -485,7 +508,7 @@ public sealed class WalletBank : Plugin {
             return;
         }
         Log("Wallet peer committed "+req);
-        Frame(p,req,"OK",B64("Transfer completed"));
+        try{Frame(p,req,"OK",B64("Transfer completed"));}catch{Log("Peer transfer committed; UI delivery failed "+req);}
         try{target.Reply("Wallet: received "+Num(amount)+" CR from "+a.Name);}catch{}
     }
     private readonly Dictionary<uint,long> uiLast=new Dictionary<uint,long>();

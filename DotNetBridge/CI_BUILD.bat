@@ -39,7 +39,6 @@ copy /Y HOOKS.example.txt "%DIST%\FLHook.NET\HOOKS.example.txt" >nul || exit /b 
 copy /Y UNBLOCK.bat "%DIST%\FLHook.NET\UNBLOCK.bat" >nul || exit /b 1
 call "%DIST%\FLHook.NET\BUILD_PLUGINS.bat" || exit /b 1
 cd /d "%~dp0"
-"%CSC%" /nologo /platform:x86 /target:exe /main:WalletBankAdmin /reference:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" /out:"%DIST%\FLHook.NET\WalletBankAdmin.exe" StockPlugins\WalletBank.cs ..\WalletClient\WalletBankAdmin.cs || exit /b 1
 "%CSC%" /nologo /platform:x86 /target:exe /main:WalletBankTests /reference:"%DIST%\FLHook.NET\FLHook.NET.SDK.dll" /out:"%DIST%\FLHook.NET\WalletBankTests.exe" StockPlugins\WalletBank.cs ..\WalletClient\WalletBankTests.cs || exit /b 1
 "%DIST%\FLHook.NET\WalletBankTests.exe" || exit /b 1
 del /Q "%DIST%\FLHook.NET\WalletBankTests.exe"
@@ -161,7 +160,6 @@ copy /Y HookExtSmoke.cs "%SMOKE%\FLHook.NET\Plugins\HookExtSmoke.cs" >nul || exi
 (echo 25& echo 26& echo 27& echo 28& echo 35& echo 54& echo 66& echo 84& echo 85& echo 88& echo 100& echo 132& echo 133& echo 154& echo 177) > "%SMOKE%\FLHook.NET\HOOKS.txt"
 copy /Y "..\WalletClient\walletprobe.cfg" "%SMOKE%\flhook_plugins\walletprobe.cfg" >nul || exit /b 1
 copy /Y "..\WalletClient\walletbank.cfg" "%SMOKE%\flhook_plugins\walletbank.cfg" >nul || exit /b 1
-"%SMOKE%\FLHook.NET\WalletBankAdmin.exe" init || exit /b 1
 del /Q "%SMOKE%\FLHook.NET\Compiled\*.dll"
 copy /Y "%DIST%\flhook_plugins\FLBridge.dll" "%SMOKE%\flhook_plugins\FLBridge.dll" >nul || exit /b 1
 pushd "%SMOKE%"
@@ -198,3 +196,4 @@ python VerifyWalletProbe.py "%SMOKE%\FLHook.NET\Data\WalletProbe\WalletProbe" ||
 python VerifyWalletBank.py "%SMOKE%\FLHook.NET\Data\WalletBank\WalletBank\bank-v1.journal" || exit /b 1
 echo CI smoke test passed (including Warehouse.NET, WalletProbe and WalletBank).
 exit /b 0
+
