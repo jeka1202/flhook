@@ -90,12 +90,98 @@ public sealed class WalletBankLedger : IDisposable {
         }
         return true;
     }
+    public sealed class Peer {
+        public string Id,A,B,NameA,NameB;
+        public bool FromBank,ToBank;
+        public ulong Amount,OldA,NewA,OldB,NewB;
+        public int NativeA,AfterA,NativeB,AfterB;
+    }
+    private readonly Dictionary<string,Peer> peerById=new Dictionary<string,Peer>(StringComparer.Ordinal);
+    private readonly HashSet<string> peerLocks=new HashSet<string>(StringComparer.Ordinal);
+    public bool Locked(string key){return pending.ContainsKey(key)||peerLocks.Contains(key);}
+    public Peer[] PeerPending(){return new List<Peer>(peerById.Values).ToArray();}
+    public bool Used(string id){return used.Contains(id);}
+    public static bool PeerPlan(Peer p){
+        if(p.Amount==0||p.NativeA<0||p.NativeB<0||p.A==p.B)return false;
+        p.NewA=p.OldA;p.NewB=p.OldB;p.AfterA=p.NativeA;p.AfterB=p.NativeB;
+        if(p.FromBank){if(p.Amount>p.OldA)return false;p.NewA-=p.Amount;}
+        else{if(p.Amount>(ulong)p.NativeA)return false;p.AfterA-=(int)p.Amount;}
+        if(p.ToBank){if(p.Amount>UInt64.MaxValue-p.OldB)return false;p.NewB+=p.Amount;}
+        else{if(p.Amount>(ulong)(Int32.MaxValue-p.NativeB))return false;p.AfterB+=(int)p.Amount;}
+        return true;
+    }
+    private string PeerPayload(Peer p,string kind,string reason,long seq,long ticks,string previous){
+        return String.Join("|",new[]{N(seq),N(ticks),kind,p.Id,p.A,p.B,Enc(p.NameA),Enc(p.NameB),
+            p.FromBank?"E":"L",p.ToBank?"E":"L",U(p.Amount),N(p.NativeA),N(p.AfterA),N(p.NativeB),N(p.AfterB),
+            U(p.OldA),U(p.NewA),U(p.OldB),U(p.NewB),Enc(reason),previous});
+    }
+    private void ApplyPeer(string[] a,bool apply){
+        long seq,ticks; ulong amount,oa,na,ob,nb; int ca,aa,cb,ab;
+        if(a.Length!=22||!Int64.TryParse(a[0],NumberStyles.None,Inv,out seq)||seq!=sequence+1||
+            !Int64.TryParse(a[1],NumberStyles.None,Inv,out ticks)||ticks<1||ticks>DateTime.MaxValue.Ticks||
+            !Hex(a[3],32)||!Hex(a[4],64)||!Hex(a[5],64)||a[4]==a[5]||
+            (a[8]!="E"&&a[8]!="L")||(a[9]!="E"&&a[9]!="L")||
+            !UInt64.TryParse(a[10],NumberStyles.None,Inv,out amount)||
+            !Int32.TryParse(a[11],NumberStyles.None,Inv,out ca)||!Int32.TryParse(a[12],NumberStyles.None,Inv,out aa)||
+            !Int32.TryParse(a[13],NumberStyles.None,Inv,out cb)||!Int32.TryParse(a[14],NumberStyles.None,Inv,out ab)||
+            !UInt64.TryParse(a[15],NumberStyles.None,Inv,out oa)||!UInt64.TryParse(a[16],NumberStyles.None,Inv,out na)||
+            !UInt64.TryParse(a[17],NumberStyles.None,Inv,out ob)||!UInt64.TryParse(a[18],NumberStyles.None,Inv,out nb)||
+            a[20]!=chain||Hash(String.Join("|",a,0,21))!=a[21])throw new InvalidDataException("Invalid peer journal record");
+        string reason=Dec(a[19],512);
+        var p=new Peer{Id=a[3],A=a[4],B=a[5],NameA=Dec(a[6],128),NameB=Dec(a[7],128),FromBank=a[8]=="E",ToBank=a[9]=="E",Amount=amount,NativeA=ca,NativeB=cb,OldA=oa,OldB=ob};
+        if(String.IsNullOrWhiteSpace(p.NameA)||String.IsNullOrWhiteSpace(p.NameB)||!PeerPlan(p)||p.AfterA!=aa||p.AfterB!=ab||p.NewA!=na||p.NewB!=nb||Balance(p.A)!=oa||Balance(p.B)!=ob)
+            throw new InvalidDataException("Invalid peer arithmetic");
+        string kind=a[2];Peer old;
+        if(kind=="peer-prepare"){
+            if(reason!=""||used.Contains(p.Id)||Locked(p.A)||Locked(p.B))throw new InvalidDataException("Peer prepare conflict");
+        }else if((kind!="peer-commit"&&kind!="peer-abort")||String.IsNullOrWhiteSpace(reason)||!peerById.TryGetValue(p.Id,out old)||
+            PeerPayload(old,kind,reason,seq,ticks,chain)!=String.Join("|",a,0,21))throw new InvalidDataException("Invalid peer completion");
+        if(!apply)return;
+        if(kind=="peer-prepare"){used.Add(p.Id);peerById.Add(p.Id,p);peerLocks.Add(p.A);peerLocks.Add(p.B);}
+        else{if(kind=="peer-commit"){balances[p.A]=na;balances[p.B]=nb;}peerById.Remove(p.Id);peerLocks.Remove(p.A);peerLocks.Remove(p.B);}
+        sequence=seq;chain=a[21];
+    }
+    private void AppendPeer(Peer p,string kind,string reason){
+        if(file==null)throw new ObjectDisposedException("WalletBankLedger");
+        string payload=PeerPayload(p,kind,reason,checked(sequence+1),DateTime.UtcNow.Ticks,chain);
+        string line=payload+"|"+Hash(payload);Apply(line,false);
+        byte[] bytes=Encoding.ASCII.GetBytes(line+"\n");
+        if(file.Length+bytes.Length+(kind=="peer-prepare"?(long)(pending.Count+peerById.Count+1)*4096:0)>MaxSize)
+            throw new IOException("Bank journal size limit");
+        try{file.Write(bytes,0,bytes.Length);file.Flush(true);Apply(line,true);}catch{Dispose();throw;}
+    }
+    public Peer PreparePeer(string id,string a,string b,string nameA,string nameB,bool fromBank,bool toBank,int cashA,int cashB,ulong amount){
+        var p=new Peer{Id=id,A=a,B=b,NameA=nameA,NameB=nameB,FromBank=fromBank,ToBank=toBank,NativeA=cashA,NativeB=cashB,OldA=Balance(a),OldB=Balance(b),Amount=amount};
+        if(!Hex(id,32)||!Hex(a,64)||!Hex(b,64)||Used(id)||Locked(a)||Locked(b)||!PeerPlan(p))throw new InvalidOperationException("Invalid amount, balance, or locked wallet");
+        AppendPeer(p,"peer-prepare","");return p;
+    }
+    public void FinishPeer(string id,bool commit,string reason){
+        Peer p;if(!peerById.TryGetValue(id,out p)||String.IsNullOrWhiteSpace(reason)||reason.Length>512)throw new InvalidOperationException("Pending peer transaction required");
+        AppendPeer(p,commit?"peer-commit":"peer-abort",reason);
+    }
+    public static void EnsureInitialized(string path,bool allowNew){
+        // A durable marker prevents automatic recreation after a journal is lost.
+        string marker=path+".initialized";
+        if(File.Exists(path)){
+            using(var check=new WalletBankLedger(path)){}
+            if(!File.Exists(marker))WriteMarker(marker);
+            return;
+        }
+        if(File.Exists(marker)||!allowNew)throw new IOException("Journal missing; restore backup, never reinitialize");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
+        WriteMarker(marker);Initialize(path);
+    }
+    private static void WriteMarker(string marker){
+        using(var f=new FileStream(marker,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+            byte[] b=Encoding.ASCII.GetBytes("Wallet.NET initialized\n");f.Write(b,0,b.Length);f.Flush(true);
+        }
+    }
     private static bool Same(Transfer a,Transfer b){
         return a.Id==b.Id&&a.Key==b.Key&&a.Name==b.Name&&a.Deposit==b.Deposit&&a.Amount==b.Amount&&
             a.NativeBefore==b.NativeBefore&&a.NativeAfter==b.NativeAfter&&a.BankBefore==b.BankBefore&&a.BankAfter==b.BankAfter;
     }
     private void Apply(string line,bool apply){
-        string[] a=line.Split('|');long n,ticks;int amount,before,after;ulong old,next;
+        string[] a=line.Split('|');if(a.Length>2&&a[2].StartsWith("peer-",StringComparison.Ordinal)){ApplyPeer(a,apply);return;}long n,ticks;int amount,before,after;ulong old,next;
         if(a.Length!=15||!Int64.TryParse(a[0],NumberStyles.None,Inv,out n)||n!=sequence+1||
            !Int64.TryParse(a[1],NumberStyles.None,Inv,out ticks)||ticks<1||ticks>DateTime.MaxValue.Ticks||
            !Hex(a[3],32)||!Hex(a[4],64)||(a[6]!="deposit"&&a[6]!="withdraw")||
@@ -112,7 +198,7 @@ public sealed class WalletBankLedger : IDisposable {
             throw new InvalidDataException("Invalid bank arithmetic");
         Transfer previous;
         if(kind=="prepare"){
-            if(reason!=""||used.Contains(x.Id)||pending.ContainsKey(x.Key)||Balance(x.Key)!=old)
+            if(reason!=""||used.Contains(x.Id)||Locked(x.Key)||Balance(x.Key)!=old)
                 throw new InvalidDataException("Invalid prepare or duplicate transaction");
         }else{
             if((kind!="commit"&&kind!="abort")||String.IsNullOrWhiteSpace(reason)||
@@ -137,7 +223,7 @@ public sealed class WalletBankLedger : IDisposable {
         byte[] bytes=Encoding.ASCII.GetBytes(line+"\n");
         // Reserve ample room for the resolution of every existing pending
         // operation before allowing another prepare.
-        long reserve=kind=="prepare"?checked((long)(pending.Count+1)*4096):0;
+        long reserve=kind=="prepare"?checked((long)(pending.Count+peerById.Count+1)*4096):0;
         if(file.Length+bytes.Length+reserve>MaxSize)throw new IOException("Bank journal size limit; archive/migrate under administrator control");
         try{
             file.Write(bytes,0,bytes.Length);file.Flush(true);
@@ -145,7 +231,7 @@ public sealed class WalletBankLedger : IDisposable {
         }catch{Dispose();throw;}
     }
     public Transfer Prepare(string id,string key,string name,bool deposit,int native,ulong bank,ulong amount){
-        if(!Hex(id,32)||!Hex(key,64)||String.IsNullOrWhiteSpace(name)||name.Length>128||pending.ContainsKey(key)||
+        if(!Hex(id,32)||!Hex(key,64)||String.IsNullOrWhiteSpace(name)||name.Length>128||Locked(key)||
            used.Contains(id)||Balance(key)!=bank)throw new InvalidOperationException("Account or quote changed");
         int after;ulong next;
         if(!Plan(deposit,native,bank,amount,out after,out next))throw new InvalidOperationException("Invalid amount or insufficient funds");
@@ -168,7 +254,7 @@ public sealed class WalletBank : Plugin {
     private readonly Dictionary<uint,long> lastRequest=new Dictionary<uint,long>();
     private readonly HashSet<string> busy=new HashSet<string>(StringComparer.Ordinal);
     private WalletBankLedger ledger;
-    private bool enabled,started;
+    private bool enabled,started,autoInitialize=true;
     private sealed class Identity {
         public string Key,Name,Path;
         public uint Base;
@@ -183,9 +269,12 @@ public sealed class WalletBank : Plugin {
     }
     public override void OnLoad(){
         try{
-            foreach(var e in GameFiles.ReadIni(GameFiles.PluginConfig("walletbank.cfg")))
+            foreach(var e in GameFiles.ReadIni(GameFiles.PluginConfig("walletbank.cfg"))){
                 if(e.Section.Equals("General",StringComparison.OrdinalIgnoreCase)&&e.Key.Equals("enabled",StringComparison.OrdinalIgnoreCase))
                     enabled=e.Value.Split(';')[0].Trim().Equals("yes",StringComparison.OrdinalIgnoreCase);
+                if(e.Section.Equals("General",StringComparison.OrdinalIgnoreCase)&&e.Key.Equals("auto_initialize",StringComparison.OrdinalIgnoreCase))
+                    autoInitialize=e.Value.Split(';')[0].Trim().Equals("yes",StringComparison.OrdinalIgnoreCase);
+            }
             Log(enabled?"Wallet bank configured; opening journal on first ready callback.":"Wallet bank disabled.");
         }catch(Exception e){Disable("configuration "+e.Message);}
     }
@@ -195,8 +284,10 @@ public sealed class WalletBank : Plugin {
         started=true;
         try{
             // Open only after any previous plugin generation has released its lock.
-            ledger=new WalletBankLedger(Path.Combine(DataDirectory,WalletBankLedger.FileName));
-            Log("Wallet.NET v0.3 manual bank ready. Pending operations: "+ledger.PendingAll().Length);
+            string path=Path.Combine(DataDirectory,WalletBankLedger.FileName);
+            WalletBankLedger.EnsureInitialized(path,autoInitialize);
+            ledger=new WalletBankLedger(path);
+            Log("Wallet.NET v0.4 bank ready. Pending operations: "+ledger.PendingAll().Length);
             return true;
         }catch(Exception e){Disable("journal open failed; initialize offline on first install only: "+e.Message);return false;}
     }
@@ -285,7 +376,7 @@ public sealed class WalletBank : Plugin {
         ulong bank=ledger.Balance(id.Key);
         var pending=ledger.Pending(id.Key);
         p.Reply("Game: "+Num(native)+" CR | Extended: "+Num(bank)+" CR"+(pending==null?"":" (LOCKED; pending "+pending.Id+")"));
-        if(pending!=null)return;
+        if(ledger.Locked(id.Key)){p.Reply("Wallet locked by pending operation.");return;}
         ulong deposit=native<0?0:Math.Min((ulong)native,UInt64.MaxValue-bank);
         ulong withdraw=native<0?0:Math.Min(bank,(ulong)(Int32.MaxValue-native));
         p.Reply("Deposit max: "+Num(deposit)+" | Withdraw max: "+Num(withdraw)+" CR");
@@ -294,7 +385,7 @@ public sealed class WalletBank : Plugin {
     private void QuoteTransfer(Player p,bool deposit,string input){
         quotes.Remove(p.Id);
         var id=GetIdentity(p,true);
-        if(ledger.Pending(id.Key)!=null)throw new InvalidOperationException("Extended wallet locked; contact administrator.");
+        if(ledger.Locked(id.Key))throw new InvalidOperationException("Extended wallet locked; contact administrator.");
         int native=p.Cash;ulong bank=ledger.Balance(id.Key),amount;
         if(native<0)throw new InvalidOperationException("Invalid native cash; contact administrator.");
         if((deposit&&input.Equals("all",StringComparison.OrdinalIgnoreCase))||(!deposit&&input.Equals("max",StringComparison.OrdinalIgnoreCase)))
@@ -315,7 +406,7 @@ public sealed class WalletBank : Plugin {
         // Consume on any attempt; never replay an uncertain operation.
         quotes.Remove(p.Id);
         if(q.Token!=token||clock.ElapsedMilliseconds>q.Until)throw new InvalidOperationException("Invalid or expired confirmation.");
-        if(!Same(q.Pilot,GetIdentity(p,true))||p.Cash!=q.Native||ledger.Balance(q.Pilot.Key)!=q.Bank||ledger.Pending(q.Pilot.Key)!=null)
+        if(!Same(q.Pilot,GetIdentity(p,true))||p.Cash!=q.Native||ledger.Balance(q.Pilot.Key)!=q.Bank||ledger.Locked(q.Pilot.Key))
             throw new InvalidOperationException("Character or balance changed. Request a new quote.");
         if(!busy.Add(q.Pilot.Key))throw new InvalidOperationException("Wallet operation active.");
         bool prepareAttempted=false,prepared=false,committed=false;
@@ -341,6 +432,93 @@ public sealed class WalletBank : Plugin {
                 p.Reply("Wallet transaction uncertain. Do NOT retry. Contact administrator: "+q.Token);
             }else{Log("Wallet preflight rejected: "+e.GetType().Name+" "+e.Message);p.Reply("Wallet transfer not started. Check docking, balance and save.");}
         }finally{busy.Remove(q.Pilot.Key);}
+    }
+    private static string B64(string s){return Convert.ToBase64String(Encoding.UTF8.GetBytes(s));}
+    private static bool RequestId(string s){Guid v;return s.Length==32&&Guid.TryParseExact(s,"N",out v)&&s==s.ToLowerInvariant();}
+    private static void Frame(Player p,string req,string type,params string[] fields){
+        p.SendXml("<TEXT>WB4|"+req+"|"+type+(fields.Length==0?"":"|"+String.Join("|",fields))+"</TEXT>");
+    }
+    private void UiPage(Player p,string req,int page){
+        var id=GetIdentity(p,true);
+        var pilots=new List<KeyValuePair<PlayerInfo,Identity>>();
+        foreach(var info in Server.Players){
+            if(info.Id==p.Id||info.Id<1||info.Id>249)continue;
+            try{var other=GetIdentity(Server.GetPlayer(info.Id),true);if(other.Key!=id.Key)pilots.Add(new KeyValuePair<PlayerInfo,Identity>(info,other));}catch{}
+        }
+        pilots.Sort((a,b)=>StringComparer.OrdinalIgnoreCase.Compare(a.Value.Name,b.Value.Name));
+        int from=page*5,count=Math.Max(0,Math.Min(5,pilots.Count-from));
+        Frame(p,req,"BAL",p.Cash.ToString(Inv),ledger.Balance(id.Key).ToString(Inv),id.Key,ledger.Locked(id.Key)?"1":"0",page.ToString(Inv),pilots.Count>from+count?"1":"0",count.ToString(Inv));
+        for(int i=0;i<count;i++){
+            var row=pilots[from+i];
+            Frame(p,req,"ROW",row.Key.Id.ToString(Inv),row.Value.Key,B64(row.Value.Name));
+        }
+        Frame(p,req,"END",count.ToString(Inv));
+    }
+    private void UiOwn(Player p,string req,Identity id,bool deposit,ulong amount){
+        if(ledger.Used(req)||ledger.Locked(id.Key))throw new InvalidOperationException("Duplicate request or locked wallet");
+        int native=p.Cash,after;ulong bank=ledger.Balance(id.Key),next;
+        if(!WalletBankLedger.Plan(deposit,native,bank,amount,out after,out next))throw new InvalidOperationException("Insufficient funds or wallet limit");
+        quotes[p.Id]=new Quote{Pilot=id,Token=req,Deposit=deposit,Amount=amount,Bank=bank,Native=native,Until=clock.ElapsedMilliseconds+30000};
+        Execute(p,req);
+        if(ledger==null||ledger.Locked(id.Key)){Frame(p,req,"UNCERTAIN",B64("Do not retry; contact administrator"));return;}
+        if(!ledger.Used(req)||ledger.Balance(id.Key)!=next||p.Cash!=after)throw new InvalidOperationException("Transfer not committed");
+        Frame(p,req,"OK",B64("Transfer completed"));
+    }
+    private void UiPeer(Player p,string req,Identity a,Player target,Identity b,bool fromBank,bool toBank,ulong amount){
+        if(p.Id==target.Id||a.Key==b.Key||ledger.Used(req)||ledger.Locked(a.Key)||ledger.Locked(b.Key))throw new InvalidOperationException("Duplicate, self-transfer or locked wallet");
+        int ca=p.Cash,cb=target.Cash;
+        var plan=new WalletBankLedger.Peer{A=a.Key,B=b.Key,FromBank=fromBank,ToBank=toBank,Amount=amount,NativeA=ca,NativeB=cb,OldA=ledger.Balance(a.Key),OldB=ledger.Balance(b.Key)};
+        if(!WalletBankLedger.PeerPlan(plan))throw new InvalidOperationException("Insufficient funds or destination limit");
+        // Preflight both accounts before any journal or engine mutation.
+        if(!fromBank)ConfirmSave(p,a,ca);
+        if(!toBank)ConfirmSave(target,b,cb);
+        if(!Same(a,GetIdentity(p,true))||!Same(b,GetIdentity(target,true))||p.Cash!=ca||target.Cash!=cb)throw new InvalidOperationException("Pilot or balance changed");
+        try{
+            var tx=ledger.PreparePeer(req,a.Key,b.Key,a.Name,b.Name,fromBank,toBank,ca,cb,amount);
+            if(!fromBank){p.AddCash(checked(tx.AfterA-tx.NativeA));ConfirmSave(p,a,tx.AfterA);}
+            if(!toBank){target.AddCash(checked(tx.AfterB-tx.NativeB));ConfirmSave(target,b,tx.AfterB);}
+            ledger.FinishPeer(req,true,"verified native saves and extended arithmetic");
+        }catch(Exception e){
+            Log("WALLET PEER UNCERTAIN "+req+" "+e);
+            Disable("peer operation uncertain "+req);
+            Frame(p,req,"UNCERTAIN",B64("Transaction uncertain; do not retry. Contact administrator"));
+            return;
+        }
+        Log("Wallet peer committed "+req);
+        Frame(p,req,"OK",B64("Transfer completed"));
+        try{target.Reply("Wallet: received "+Num(amount)+" CR from "+a.Name);}catch{}
+    }
+    private readonly Dictionary<uint,long> uiLast=new Dictionary<uint,long>();
+    [Command("walletui4")]
+    public void UiCommand(Player p,string args){
+        var parts=(args??"").Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries);
+        if(parts.Length<2||!RequestId(parts[0]))return;
+        string req=parts[0];
+        try{
+            if(!Ready())throw new InvalidOperationException("Wallet unavailable");
+            long now=clock.ElapsedMilliseconds,last;
+            if(uiLast.TryGetValue(p.Id,out last)&&now-last<150)throw new InvalidOperationException("Wait before sending another request");
+            uiLast[p.Id]=now;
+            int page;
+            if(parts.Length==3&&parts[1]=="page"&&Int32.TryParse(parts[2],NumberStyles.None,Inv,out page)&&page>=0&&page<50){UiPage(p,req,page);return;}
+            var id=GetIdentity(p,true);
+            if(parts.Length<5||parts[2]!=id.Key)throw new InvalidOperationException("Character changed; refresh");
+            ulong amount;
+            if(parts[1]=="own"&&parts.Length==5&&(parts[3]=="L"||parts[3]=="E")&&UInt64.TryParse(parts[4],NumberStyles.None,Inv,out amount)){
+                UiOwn(p,req,id,parts[3]=="E",amount);return;
+            }
+            uint recipient;
+            if(parts[1]=="peer"&&parts.Length==8&&UInt32.TryParse(parts[3],NumberStyles.None,Inv,out recipient)&&recipient>=1&&recipient<=249&&
+                (parts[5]=="L"||parts[5]=="E")&&(parts[6]=="L"||parts[6]=="E")&&UInt64.TryParse(parts[7],NumberStyles.None,Inv,out amount)){
+                var other=Server.GetPlayer(recipient);var b=GetIdentity(other,true);
+                if(parts[4]!=b.Key)throw new InvalidOperationException("Recipient changed; refresh");
+                UiPeer(p,req,id,other,b,parts[5]=="E",parts[6]=="E",amount);return;
+            }
+            throw new InvalidOperationException("Invalid request");
+        }catch(Exception e){
+            Log("Wallet UI request rejected: "+e.GetType().Name+" "+e.Message);
+            try{Frame(p,req,"ERROR",B64(e is InvalidOperationException&&e.Message.Length<200?e.Message:"Operation rejected; see server log"));}catch{}
+        }
     }
     [Command("wallet")]
     public void Command(Player p,string args){
@@ -375,8 +553,9 @@ public sealed class WalletBank : Plugin {
         switch(e.Type){
             case EventType.Connect:case EventType.Disconnect:case EventType.Login:case EventType.CharacterSelect:
             case EventType.CharacterCreated:case EventType.CharacterDestroyed:case EventType.BaseExit:case EventType.PlayerLaunch:
-                quotes.Remove(e.ClientId);lastRequest.Remove(e.ClientId);break;
+                quotes.Remove(e.ClientId);lastRequest.Remove(e.ClientId);uiLast.Remove(e.ClientId);break;
         }
     }
     public override void OnUnload(){enabled=false;quotes.Clear();if(ledger!=null){ledger.Dispose();ledger=null;}}
 }
+

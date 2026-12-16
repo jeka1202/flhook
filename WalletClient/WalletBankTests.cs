@@ -53,6 +53,36 @@ internal static class WalletBankTests {
                 Check(l.Balance(c)==0&&l.Pending(c)==null,"abort");
             }
             using(var l=new WalletBankLedger(path))Check(l.Balance(a)==6442449991UL&&l.Balance(c)==0,"replay");
+            // Four peer routes; extended-to-extended exceeds 2^32.
+            string peer=Id();
+            using(var l=new WalletBankLedger(path)){
+                var x=l.PreparePeer(peer,a,c,"Pilot A","Pilot B",true,true,0,0,4294967297UL);
+                Check(x.NewB==4294967297UL&&l.Locked(a)&&l.Locked(c),"dual prepare");
+                Reject(()=>l.Prepare(Id(),c,"Pilot B",true,100,0,1),"peer lock blocks own operations");
+                l.FinishPeer(peer,true,"verified");
+                Check(l.Balance(c)==4294967297UL,"full UInt64 peer credit");
+                Reject(()=>l.PreparePeer(peer,a,c,"Pilot A","Pilot B",true,true,0,0,1),"peer replay");
+                var y=l.PreparePeer(Id(),a,c,"Pilot A","Pilot B",false,true,10,0,10);
+                Check(y.AfterA==0&&y.NewB==4294967307UL,"local to extended");
+                l.FinishPeer(y.Id,true,"verified");
+                y=l.PreparePeer(Id(),c,a,"Pilot B","Pilot A",true,false,0,0,5);
+                Check(y.AfterB==5&&y.NewA==4294967302UL,"extended to local");
+                l.FinishPeer(y.Id,true,"verified");
+                Reject(()=>l.PreparePeer(Id(),a,c,"Pilot A","Pilot B",false,false,5,Int32.MaxValue,1),"destination overflow");
+                y=l.PreparePeer(Id(),a,c,"Pilot A","Pilot B",false,false,5,2,3);
+                Check(y.AfterA==2&&y.AfterB==5,"local to local");
+            }
+            using(var l=new WalletBankLedger(path)){
+                Check(l.PeerPending().Length==1&&l.Locked(a)&&l.Locked(c),"dual lock survives restart");
+                l.FinishPeer(l.PeerPending()[0].Id,false,"verified neither native cash changed");
+                Check(!l.Locked(a)&&!l.Locked(c),"dual abort unlocks");
+            }
+            string fresh=Path.Combine(root,"fresh.journal");
+            WalletBankLedger.EnsureInitialized(fresh,true);
+            WalletBankLedger.EnsureInitialized(fresh,true);
+            File.Delete(fresh);
+            Reject(()=>WalletBankLedger.EnsureInitialized(fresh,true),"missing initialized journal recreated");
+            WalletBankLedger.EnsureInitialized(path,true);
             string partial=Path.Combine(root,"partial.journal");File.Copy(path,partial);File.AppendAllText(partial,"incomplete");
             Reject(()=>{using(var l=new WalletBankLedger(partial)){}}, "torn tail accepted");
             string corrupt=Path.Combine(root,"corrupt.journal");
@@ -71,3 +101,4 @@ internal static class WalletBankTests {
         }finally{Directory.Delete(root,true);}
     }
 }
+
