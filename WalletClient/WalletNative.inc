@@ -13,7 +13,8 @@ static ULONGLONG wbAt=0,wbRefreshAt=0,wbConfirmAt=0,wbClickAt=0;
 static void* wbRoot=nullptr;
 static unsigned wbBase=0;
 static TransferInputEdge wbEdge;
-struct WbHidden{void* p;unsigned char flags;};
+struct WbHidden{void* p;void* parent;std::string name;unsigned char flags;};
+static bool wbPaintLogged=false;
 static std::vector<WbHidden> wbHidden;
 static bool WbHex(const std::wstring& s,size_t n){if(s.size()!=n)return false;for(auto c:s)if(!((c>=L'0'&&c<=L'9')||(c>=L'a'&&c<=L'f')))return false;return true;}
 static bool WbNum(const std::wstring& s,unsigned long long& n){
@@ -22,7 +23,8 @@ static bool WbNum(const std::wstring& s,unsigned long long& n){
 }
 static bool WbConsumeText(const std::wstring& s){
     if(s.size()<38||s.compare(0,4,L"WB4|")||s[36]!=L'|')return false;
-    WbGuard g;if(wbWaiting.empty()||s.compare(4,32,wbWaiting)!=0)return false;
+    if(!WbHex(s.substr(4,32),32))return false;
+    WbGuard g;if(wbWaiting.empty()||s.compare(4,32,wbWaiting)!=0)return true;
     if(wbInbox.size()<16)wbInbox.push_back(s);return true;
 }
 static void WbCloseRequest(){
@@ -90,22 +92,42 @@ static void WbPeer(){
 }
 static bool WbNamed(void* p){return p&&strncmp(reinterpret_cast<const char*>(p)+0x18,"WB4_",4)==0;}
 static void WbVisible(void* p,bool visible){if(p)ControlOp(p,1,visible?0:1,0);}
-static void WbRestore(void* root){
-    if(root!=wbRoot){wbHidden.clear();return;}
-    unsigned budget=512;for(void* p=Read<void*>(root,0x0c);p&&budget--;){
-        if(Read<void*>(p,4)!=root)break;
-        for(const auto& h:wbHidden)if(h.p==p){unsigned char f=Read<unsigned char>(p,0x6c);WriteUi<unsigned char>(p,0x6c,(unsigned char)((f&~3)|(h.flags&3)));break;}
-        void* next=Read<void*>(p,8);if(next==p)break;p=next;
+// The left inventory is a linked NN window, not always a direct child of
+// NN_Dealer. Walk both live trees; restore only matching current objects.
+static void WbWalk(void* parent,bool restore,unsigned depth,unsigned& budget){
+    if(!parent||depth>6||!budget)return;
+    for(void* p=Read<void*>(parent,0x0c);p&&budget;){
+        if(Read<void*>(p,4)!=parent)break;
+        --budget;void* next=Read<void*>(p,8);
+        if(!WbNamed(p)){
+            std::string name=LowerName(p);
+            if(restore){
+                for(const auto& h:wbHidden)if(h.p==p&&h.parent==parent&&h.name==name){
+                    unsigned char f=Read<unsigned char>(p,0x6c);
+                    WriteUi<unsigned char>(p,0x6c,(unsigned char)((f&~3)|(h.flags&3)));break;
+                }
+            }else{
+                unsigned char f=Read<unsigned char>(p,0x6c);
+                if(f&3){WbHidden h={p,parent,name,f};wbHidden.push_back(h);WriteUi<unsigned char>(p,0x6c,(unsigned char)(f&~3));}
+            }
+            WbWalk(p,restore,depth+1,budget);
+        }
+        if(next==p)break;p=next;
     }
+}
+static void WbTrees(void* root,bool restore){
+    unsigned budget=1200;WbWalk(root,restore,0,budget);
+    void* linked=Read<void*>(root,0x974);
+    if(linked&&Read<uintptr_t>(linked,0)==inventoryTable&&Read<void*>(linked,0x360)==root)
+        WbWalk(linked,restore,0,budget);
+}
+static void WbRestore(void* root){
+    if(wbHidden.empty())return;
+    if(root==wbRoot&&Root(root))WbTrees(root,true);
     wbHidden.clear();
 }
 static void WbHide(void* root){
-    wbHidden.clear();unsigned budget=512;
-    for(void* p=Read<void*>(root,0x0c);p&&budget--;){
-        if(Read<void*>(p,4)!=root)break;
-        if(!WbNamed(p)){unsigned char f=Read<unsigned char>(p,0x6c);WbHidden h={p,f};wbHidden.push_back(h);WriteUi<unsigned char>(p,0x6c,(unsigned char)(f&~3));}
-        void* next=Read<void*>(p,8);if(next==p)break;p=next;
-    }
+    wbHidden.clear();WbTrees(root,false);
 }
 static void WbHideOwn(void* root){
     unsigned budget=512;for(void* p=Read<void*>(root,0x0c);p&&budget--;){
@@ -125,31 +147,48 @@ static void WbButton(void* root,const char* name,float x,float y){
         p=reinterpret_cast<ButtonFactory>(0x5a0c90)(root,name,"Interface\\NeuroNet\\Inventory\\INV_buyarrow.3db",nullptr,"ui_select_item",nullptr,pos,nullptr,size,false,false,false,false,0,0,0);}
     if(!p||Read<uintptr_t>(p,0)!=buttonTable||Read<void*>(p,4)!=root)throw 2;WbVisible(p,true);
 }
-static void WbChoice(void* root,const char* b,const char* t,float x,float y,const std::wstring& label,float width=1.2f){
-    WbButton(root,b,x,y);WbText(root,t,x+0.13f,y,width,label);
+// Coordinate mapping measured from the 800x600 live screenshot. Native
+// text and model buttons have different origins; give each its own transform.
+// Reference coordinates preserve relative spacing on the same aspect ratio.
+static float WbTextX(float center,float width){return (center-182.0f-166.5f*width)/333.0f;}
+static float WbButtonX(float center){return (center-733.0f)/333.0f;}
+static float WbY(float y){return (220.0f-y)/333.0f;}
+static void WbLabel(void* root,const char* name,float center,float y,float pxWidth,const std::wstring& value){
+    float w=pxWidth/333.0f;WbText(root,name,WbTextX(center,w),WbY(y),w,value);
+}
+static void WbChoice(void* root,const char* b,const char* t,float bx,float tx,float y,const std::wstring& label,float pxWidth=170){
+    WbButton(root,b,WbButtonX(bx),WbY(y));WbLabel(root,t,tx,y,pxWidth,label);
 }
 static void WbPaint(void* root){
     WbHide(root);
-    WbText(root,"WB4_title",-1.60f,0.40f,2.7f,L"WALLET.NET  |  F9 CLOSE");
-    WbText(root,"WB4_local",-1.60f,0.25f,3.0f,L"Local Wallet: "+wbLocal+L" CR");
-    WbText(root,"WB4_bank",-1.60f,0.13f,3.0f,L"Extended Wallet: "+wbExtended+L" CR");
-    WbText(root,"WB4_amount",-1.60f,-0.01f,3.0f,L"Amount [type digits]: "+wbAmount+L"_");
-    WbChoice(root,"WB4_toL","WB4_toLt",-1.60f,-0.17f,L"To Local Wallet",1.35f);
-    WbChoice(root,"WB4_toE","WB4_toEt",0.05f,-0.17f,L"To Extended Wallet",1.35f);
-    WbText(root,"WB4_pilots",-1.60f,-0.34f,3.0f,L"Online pilots  |  Page "+std::to_wstring(wbPage+1));
+    // All controls stay above y=530, leaving the lower status area unclipped.
+    WbLabel(root,"WB4_title",145,152,214,L"WALLET.NET");
+    WbLabel(root,"WB4_locallabel",145,182,210,L"Local Wallet");
+    WbLabel(root,"WB4_local",145,205,220,wbLocal+L" CR");
+    WbLabel(root,"WB4_banklabel",145,234,210,L"Extended Wallet");
+    WbLabel(root,"WB4_bank",145,257,220,wbExtended+L" CR");
+    WbLabel(root,"WB4_amountlabel",145,290,210,L"Amount (type digits)");
+    WbLabel(root,"WB4_amount",145,313,220,wbAmount+L"_");
+    WbChoice(root,"WB4_toL","WB4_toLt",48,151,354,L"[L] To Local",165);
+    WbChoice(root,"WB4_toE","WB4_toEt",48,151,390,L"[E] To Extended",165);
+    WbLabel(root,"WB4_pilots",405,152,205,L"Online pilots | Page "+std::to_wstring(wbPage+1));
     for(int i=0;i<5;i++){
         char b[32],t[32];sprintf_s(b,"WB4_p%d",i);sprintf_s(t,"WB4_pt%d",i);
-        std::wstring label=i<(int)wbRows.size()?(i==wbSelected?L"> ":L"  ")+wbRows[i].name:L"";
-        WbChoice(root,b,t,-1.60f,-0.46f-i*.105f,label,2.5f);
+        std::wstring label=i<(int)wbRows.size()?(i==wbSelected?L"> ":L"  ")+Short(wbRows[i].name,24):L"";
+        WbChoice(root,b,t,309,410,192+i*35.0f,label,195);
         WbVisible(Child(root,b),i<(int)wbRows.size());
     }
-    WbChoice(root,"WB4_prev","WB4_prevt",-1.60f,-1.03f,L"Prev",.45f);
-    WbChoice(root,"WB4_next","WB4_nextt",-.88f,-1.03f,L"Next",.45f);
-    WbChoice(root,"WB4_reload","WB4_reloadt",.20f,-1.03f,L"Refresh",.7f);
-    WbChoice(root,"WB4_src","WB4_srct",-1.60f,-1.16f,wbFromBank?L"From: Extended":L"From: Local",1.25f);
-    WbChoice(root,"WB4_dst","WB4_dstt",.05f,-1.16f,wbToBank?L"To: Extended":L"To: Local",1.25f);
-    WbChoice(root,"WB4_send","WB4_sendt",-1.60f,-1.30f,wbConfirm?L"CONFIRM SEND":L"Send to selected pilot");
-    WbText(root,"WB4_notice",-1.60f,-1.43f,3.15f,wbNotice);
+    WbChoice(root,"WB4_prev","WB4_prevt",312,350,386,L"Prev",70);
+    WbChoice(root,"WB4_next","WB4_nextt",443,485,386,L"Next",70);
+    WbLabel(root,"WB4_peertitle",658,152,210,L"Transfer to pilot");
+    WbChoice(root,"WB4_src","WB4_srct",563,667,196,wbFromBank?L"[S] From: Extended":L"[S] From: Local",184);
+    WbChoice(root,"WB4_dst","WB4_dstt",563,667,235,wbToBank?L"[D] To: Extended":L"[D] To: Local",184);
+    WbChoice(root,"WB4_send","WB4_sendt",563,667,286,wbConfirm?L"[Enter] CONFIRM":L"[Enter] Send",184);
+    WbChoice(root,"WB4_reload","WB4_reloadt",563,667,335,L"[R] Refresh",184);
+    WbLabel(root,"WB4_closehint",658,386,210,L"F9 - Close");
+    WbLabel(root,"WB4_notice",400,482,650,Short(wbNotice,80));
+    WbLabel(root,"WB4_keys",400,521,650,L"Up / Down: pilot    PgUp / PgDn: page");
+    if(!wbPaintLogged){wbPaintLogged=true;Log("Wallet v0.4.1 native layout rendered; linked inventory suppressed.");}
 }
 static bool WbMessage(MSG* m){
     if(!wbActive||!OwnForeground())return false;
@@ -160,7 +199,25 @@ static bool WbMessage(MSG* m){
             else if(c==8&&!wbAmount.empty()){wbAmount.pop_back();wbConfirm=false;}
         }return true;
     }
-    if(m->message==WM_KEYDOWN&&(m->wParam==VK_F8||m->wParam==VK_RETURN))return true;
+    if(m->message==WM_KEYDOWN){
+        const auto key=m->wParam;
+        if(key==VK_F8)return true;
+        if(key==VK_RETURN||key=='L'||key=='E'||key=='S'||key=='D'||key=='R'||key==VK_UP||key==VK_DOWN||key==VK_PRIOR||key==VK_NEXT){
+            if(!wbPending&&!wbUncertain&&!(m->lParam&(1ul<<30))){
+                if(key=='L')WbOwn(false);else if(key=='E')WbOwn(true);
+                else if(key=='S'){wbFromBank=!wbFromBank;wbConfirm=false;}
+                else if(key=='D'){wbToBank=!wbToBank;wbConfirm=false;}
+                else if(key=='R')WbPage(wbPage);
+                else if(key==VK_RETURN)WbPeer();
+                else if(key==VK_PRIOR&&wbPage>0)WbPage(wbPage-1);
+                else if(key==VK_NEXT&&wbMore)WbPage(wbPage+1);
+                else if(key==VK_UP||key==VK_DOWN){
+                    if(!wbRows.empty()){wbSelected=(std::max)(0,(std::min)((int)wbRows.size()-1,wbSelected+(key==VK_UP?-1:1)));wbConfirm=false;}
+                }
+            }
+            return true;
+        }
+    }
     return false;
 }
 static bool WbEvent(void* self,int op,unsigned sender,unsigned value){
@@ -193,8 +250,11 @@ static bool WbPre(void* self){
     }
     AttachTransferKeyHook();transferKeyArmed=true;
     if(wbEdge.Poll(OwnForeground(),(GetAsyncKeyState(VK_F9)&0x8000)!=0,GetTickCount64())){
-        if(wbActive){if(!wbPending||!wbAction){wbActive=false;WbHideOwn(self);WbCloseRequest();wbValid=false;}}
+        if(wbActive){if(!wbPending||!wbAction){wbActive=false;WbHideOwn(self);WbCloseRequest();wbValid=false;Log("Wallet F9 closed; stock controls restored.");}}
         else if(!busyRequest||!actionRequest){
+            if(busyRequest&&!actionRequest){CloseRequest();if(pageRequest)RetryView();pageRequest=false;}
+            RestoreTransferWelcome(self);wbPaintLogged=false;
+            Log("Wallet v0.4.1 F9 open.");
             wbActive=true;wbAmount.clear();wbRows.clear();wbPage=0;wbSelected=-1;wbConfirm=false;
             if(!wbUncertain)WbPage(0);else wbNotice=L"Previous transfer uncertain; contact administrator";
         }
@@ -202,6 +262,7 @@ static bool WbPre(void* self){
     if(wbActive){WbProcess();return true;}
     return false;
 }
+static bool WbOwnsLeft(void* self){return wbActive&&wbRoot&&self&&Read<void*>(self,0x360)==wbRoot&&self==Read<void*>(wbRoot,0x974);}
 static bool WbTest(){
     unsigned long long n=0;
     return WbNum(L"18446744073709551615",n)&&n==~0ULL&&!WbNum(L"18446744073709551616",n)&&!WbNum(L"-1",n)&&!WbNum(L"",n)&&WbHex(L"0123456789abcdef0123456789abcdef",32);

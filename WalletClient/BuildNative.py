@@ -12,6 +12,8 @@ replace('static LRESULT CALLBACK TransferGetMessage', 'static bool WbMessage(MSG
 replace('const MSG* m=reinterpret_cast<const MSG*>(argument);','MSG* m=reinterpret_cast<MSG*>(argument);\n        if(m->message==WM_KEYDOWN&&m->wParam==VK_F9&&!(m->lParam&(1ul<<30)))WbNoteF9();\n        if(WbMessage(m)){m->message=WM_NULL;return CallNextHookEx(nullptr,code,removal,argument);}')
 replace('void __fastcall DealerUpdate(void* self,void*){','static bool WbPre(void* self);\nstatic void WbPaint(void* self);\nstatic void WbFail(void* self);\nvoid __fastcall DealerUpdate(void* self,void*){\n    bool wallet=false;\n    __try{wallet=WbPre(self);}__except(EXCEPTION_EXECUTE_HANDLER){WbFail(self);}\n    if(wallet){\n        reinterpret_cast<Method>(dealerUpdate)(self);\n        __try{WbPaint(self);}__except(EXCEPTION_EXECUTE_HANDLER){WbFail(self);}\n        return;\n    }')
 replace('int __fastcall WarehouseDealerEvent(void* self,void*,int op,unsigned sender,unsigned value){','static bool WbEvent(void* self,int op,unsigned sender,unsigned value);\nint __fastcall WarehouseDealerEvent(void* self,void*,int op,unsigned sender,unsigned value){\n    __try{if(WbEvent(self,op,sender,value))return 1;}__except(EXCEPTION_EXECUTE_HANDLER){WbFail(self);return 1;}')
+replace('if(waitingId.empty()||s.compare(4,32,waitingId)!=0)return false;', 'if(!Hex(s.substr(4,32)))return false;\n    if(waitingId.empty()||s.compare(4,32,waitingId)!=0)return true;')
+replace('int __fastcall WarehouseLeftEvent(void* self,void*,int op,unsigned sender,unsigned value){','static bool WbOwnsLeft(void* self);\nint __fastcall WarehouseLeftEvent(void* self,void*,int op,unsigned sender,unsigned value){\n    __try{if(WbOwnsLeft(self))return 1;}__except(EXCEPTION_EXECUTE_HANDLER){return 1;}')
 # Hooks remain in the same DLL, one owner for each original call site.
 s+='\n#include "../WalletClient/WalletNative.inc"\nstatic void WbNoteF9(){wbEdge.Note(GetTickCount64());}\nstatic void WbFail(void* self){wbFault=true;wbActive=false;__try{WbRestore(self);WbHideOwn(self);}__except(EXCEPTION_EXECUTE_HANDLER){}Log("Wallet native UI disabled after fault");}\n'
 (p/'WalletWarehousePair.generated.inc').write_text(s,encoding='utf-8')
@@ -19,4 +21,5 @@ s=(p/'NativeWarehouse.cpp').read_text(encoding='utf-8')
 assert s.count('#include "WarehousePairUi.inc"')==1
 s=s.replace('#include "WarehousePairUi.inc"','#include "WalletWarehousePair.generated.inc"')
 s=s.replace('try{return PairTest();}', 'try{return PairTest()&&WbTest();}')
+s=s.replace('FLClient stock warehouse Transfer input test active: F8 toggles native trade/transfer.','FLClient Wallet v0.4.1 + Warehouse active: F8 trade/transfer, F9 wallet.')
 (p/'WalletWarehouse.generated.cpp').write_text(s,encoding='utf-8')
