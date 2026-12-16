@@ -1,7 +1,7 @@
-name: Wallet.NET v0.1 read-only diagnostic package
+name: Wallet.NET v0.3 independent bank package
 on:
   push:
-    branches: [dotnet-wallet-probe-v01]
+    branches: [dotnet-wallet-bank-v03]
     paths:
       - 'DotNetBridge/**'
       - 'WalletClient/**'
@@ -21,22 +21,16 @@ jobs:
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x86
           if errorlevel 1 exit /b 1
           call DotNetBridge\CI_BUILD.bat || exit /b 1
-      - name: Build the external read-only client sampler and package
+      - name: Package server bank
         shell: cmd
         run: |
-          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x86
-          if errorlevel 1 exit /b 1
-          mkdir WalletClient\dist\Client WalletClient\dist\Server\FLHook.NET\Plugins WalletClient\dist\Server\flhook_plugins
-          cl /nologo /O2 /MT /EHsc /D_WIN32_WINNT=0x0601 WalletClient\WalletClientProbe.cpp /link /MACHINE:X86 /SUBSYSTEM:CONSOLE,6.01 /OUT:WalletClient\dist\Client\WalletClientProbe.exe || exit /b 1
-          dumpbin /headers WalletClient\dist\Client\WalletClientProbe.exe | findstr /C:"14C machine (x86)" || exit /b 1
-          WalletClient\dist\Client\WalletClientProbe.exe --self-test || exit /b 1
-          copy /Y DotNetBridge\dist\FLHook.NET\Plugins\WalletProbe.cs WalletClient\dist\Server\FLHook.NET\Plugins\ || exit /b 1
-          copy /Y WalletClient\walletprobe.cfg WalletClient\dist\Server\flhook_plugins\ || exit /b 1
-          copy /Y WalletClient\HOOKS_ADD.txt WalletClient\dist\ || exit /b 1
-          copy /Y WalletClient\README_RU.md WalletClient\dist\ || exit /b 1
-          copy /Y WalletClient\WalletClientProbe.cpp WalletClient\dist\Client\ || exit /b 1
+          mkdir WalletClient\dist\Server\FLHook.NET\Plugins WalletClient\dist\Server\flhook_plugins
+          copy /Y DotNetBridge\dist\FLHook.NET\Plugins\WalletBank.cs WalletClient\dist\Server\FLHook.NET\Plugins\ || exit /b 1
+          copy /Y DotNetBridge\dist\FLHook.NET\WalletBankAdmin.exe WalletClient\dist\Server\FLHook.NET\ || exit /b 1
+          copy /Y WalletClient\walletbank.cfg WalletClient\dist\Server\flhook_plugins\ || exit /b 1
+          copy /Y WalletClient\README_BANK_RU.md WalletClient\dist\ || exit /b 1
       - uses: actions/upload-artifact@v4
         with:
-          name: Wallet.NET-v0.1-diagnostic-x86
+          name: Wallet.NET-v0.3-bank-x86
           path: WalletClient/dist/
           if-no-files-found: error
