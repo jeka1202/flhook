@@ -136,7 +136,20 @@ static bool Begin(const std::wstring& args,bool act){
 // 482833: NN_Inventory::buySelected(quantity), __thiscall ret 4.
 // 483580: NN_Dealer::selectedGood() (the same resolver called by native buy).
 // common.dll Good2Arch converts the GoodId to the server's archetype ID.
+static unsigned storageBin=0,spaceArch=0;
+static long long usedMilli=-1,freeMilli=-1,unitMilli=-1;
+static std::wstring pilotName;
+static bool binOpen=false;
+static void HideBinControls(void*);
+static bool SpaceFrame(const std::vector<std::wstring>& a,unsigned expectedArch){
+    long long bin,arch,used,free,unit;
+    auto value=[](const std::wstring& v,long long& n){if(v==L"-"){n=-1;return true;}return Num(v,1000000000000LL,n);};
+    if(a.size()!=9||!Num(a[3],3,bin)||bin!=storageBin||!Num(a[4],0xffffffffLL,arch)||arch!=expectedArch||
+       !value(a[5],used)||!value(a[6],free)||!value(a[7],unit))return false;
+    spaceArch=(unsigned)arch;usedMilli=used;freeMilli=free;unitMilli=unit;pilotName=Decode(a[8]);return true;
+}
 struct StockKey {
+    unsigned bin=0;
     void* dealer=nullptr;
     unsigned good=0,arch=0,baseId=0;
     int price=0,cash=0;
@@ -145,7 +158,7 @@ struct StockKey {
     const wchar_t* Mode() const {return sale?L"sell":deposit?L"cargo":withdraw?L"local":L"shop";}
     bool Valid() const {return dealer&&good&&arch&&baseId&&(Transfer()?price==0:price>0)&&((int)withdraw+(int)deposit+(int)sale<=1)&&cash>=0;}
     bool operator==(const StockKey& b) const {
-        return dealer==b.dealer&&good==b.good&&arch==b.arch&&baseId==b.baseId&&price==b.price&&cash==b.cash&&withdraw==b.withdraw&&deposit==b.deposit&&sale==b.sale;
+        return bin==b.bin&&dealer==b.dealer&&good==b.good&&arch==b.arch&&baseId==b.baseId&&price==b.price&&cash==b.cash&&withdraw==b.withdraw&&deposit==b.deposit&&sale==b.sale;
     }
 };
 struct StockQuote {
@@ -295,7 +308,8 @@ static void* paintedTitle=nullptr;
 static void* paintedGauge[4]={};
 static unsigned char gaugeFlags[4]={};
 static void ResetView(void* dealer,unsigned baseId){
-    stockView=WarehousePages();stockView.base=baseId;viewOwner=dealer;stockScroll=0;
+    storageBin=0;binOpen=false;spaceArch=0;usedMilli=freeMilli=unitMilli=-1;pilotName.clear();
+    stockView=WarehousePages();if(IsTransfer(dealer))stockView.mode=L"local";stockView.base=baseId;viewOwner=dealer;stockScroll=0;
     cargoView=WarehousePages();cargoView.mode=L"cargo";cargoView.base=baseId;cargoScroll=0;
     transferArch=0;transferDeposit=false;transferMaximum=0;
     saleRoot=nullptr;saleArch=0;
@@ -308,7 +322,7 @@ static void RetryView(){
 static bool ParseView(const std::vector<std::wstring>& a){
     if(a.size()<3||a[0]!=L"WH2"||a[1]!=request)return false;
     if(a[2]==L"ERROR"&&a.size()==4){
-        Log("Warehouse list refused by server.");CloseRequest();RetryView();return true;
+        transferError=Decode(a[3]);Log("Warehouse list refused by server.");CloseRequest();RetryView();return true;
     }
     WarehousePages& view=cargoPageRequest?cargoView:stockView;
     if(!view.Feed(a))return false;
@@ -330,7 +344,8 @@ static bool ScheduleView(){
     cargoPageRequest=!stockView.refresh&&cargo;
     WarehousePages& view=cargoPageRequest?cargoView:stockView;
     pageRequest=true;
-    if(!Begin(L"page "+view.mode+L" 0 "+std::to_wstring(view.page),false))RetryView();
+    std::wstring args=IsTransfer(viewOwner)?L"storage8 "+std::to_wstring(storageBin)+L" "+view.mode+L" ":L"page "+view.mode+L" 0 ";
+    if(!Begin(args+std::to_wstring(view.page),false))RetryView();
     return true;
 }
 static bool Root(void* p){
@@ -376,6 +391,7 @@ static void LogReply(const wchar_t* prefix,const std::wstring& msg){
 }
 static bool ParseStock(const std::vector<std::wstring>& a){
     if(a.size()<3||a[0]!=L"WH2"||a[1]!=request)return true;
+    if(a[2]==L"SPACE")return !actionRequest&&(pageRequest||requested.Transfer())&&SpaceFrame(a,pageRequest?0:requested.arch);
     if(pageRequest)return ParseView(a);
     if(a[2]==L"OK"||a[2]==L"ERROR"){
         if(a.size()!=4)return false;
@@ -443,6 +459,7 @@ static void ScheduleStock(){
     if(QuotedLimit(offer,wanted,GetTickCount64())>0)return;
     DropOffer();requested=wanted;nextSend=GetTickCount64()+250;
     std::wstring query=requested.withdraw?L"loadquote ":std::wstring(L"select ")+requested.Mode()+L" ";
+    if(requested.Transfer())query=L"quote8 "+std::to_wstring(requested.bin)+L" "+requested.Mode()+L" ";
     if(Begin(query+std::to_wstring(requested.arch),false))LogKey(requested.Transfer()?"Transfer quote requested":"Stock quote requested",requested,0);
     else nextSend=GetTickCount64()+3000;
 }
@@ -499,11 +516,13 @@ static void BeforeStock(void* self){
     updatingDealer=nullptr;
     if(!Root(self))return;
     RestoreTransferWelcome(self);
+    if(transferMode)HideBinControls(self);
     if((Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1){
         if(transferRoot==self){transferKeyArmed=false;transferInput.Reset();}
         if(saleRoot==self)CancelSale(self);
         if(transferMode&&transferRoot==self){
             if(Read<unsigned>(self,0x978)==1)RestoreTransferAppearance(self);
+            else {storageBin=0;binOpen=false;stockView=WarehousePages();}
             transferMode=false;transferArch=0;transferMaximum=0;
             if(busyRequest&&!actionRequest){CloseRequest();if(pageRequest)RetryView();pageRequest=false;}
             DropOffer();
@@ -750,6 +769,10 @@ static void ClearNativeSelection(void* self){
 }
 static void RestoreTransferAppearance(void* self){
     if(!Root(self))return;
+    HideBinControls(self);binOpen=false;
+    storageBin=0;stockView=WarehousePages();stockView.base=*reinterpret_cast<const unsigned*>(0x66873c);
+    void* pane=Read<void*>(self,0x974);
+    if(pane&&Read<uintptr_t>(pane,0)==inventoryTable)ControlOp(Read<void*>(pane,0x384),0x1e,0x213f,0);
     RestoreTransferWelcome(self);
     ControlOp(Read<void*>(self,0x384),0x1e,0x2143,0);
     ControlOp(Read<void*>(self,0x9a0),0x1e,0xbc9,0);
@@ -792,7 +815,9 @@ static void UpdateTransferMode(void* self){
     }
     if(busyRequest){CloseRequest();if(pageRequest)RetryView();pageRequest=false;}
     CancelSale(self);DropOffer();transferMode=!transferMode;transferArch=0;transferScroll=0;cargoScroll=0;transferDeposit=false;transferError.clear();
-    if(transferMode){cargoView.Restart();cargoView.base=stockView.base;cargoView.mode=L"cargo";}
+    if(transferMode){storageBin=0;binOpen=false;spaceArch=0;usedMilli=freeMilli=unitMilli=-1;pilotName.clear();
+        stockView=WarehousePages();stockView.mode=L"local";stockView.base=*reinterpret_cast<const unsigned*>(0x66873c);
+        cargoView.Restart();cargoView.base=stockView.base;cargoView.mode=L"cargo";}
     transferAmount=1;transferMaximum=0;
     for(auto& x:transferVisible)x=0;
     for(auto& x:cargoVisible)x=0;
@@ -829,7 +854,7 @@ static StockKey TransferKey(void* self){
     if(!IsTransfer(self)||stockView.base!=*reinterpret_cast<const unsigned*>(0x66873c))return k;
     const Row* r=TransferRow(transferArch);
     if(!r)return k;
-    k.dealer=self;k.good=k.arch=r->arch;k.baseId=stockView.base;k.price=0;
+    k.bin=storageBin;k.dealer=self;k.good=k.arch=r->arch;k.baseId=stockView.base;k.price=0;
     k.cash=*reinterpret_cast<const int*>(0x673364);k.withdraw=!transferDeposit;k.deposit=transferDeposit;
     return k;
 }
@@ -1125,6 +1150,7 @@ static void PaintSale(void* self){
     PaintActionCenter(self,SaleKey(self));
     transferPainting=false;
 }
+#include "StoragePanel.inc"
 static void PaintTransfer(void* self){
     if(!IsTransfer(self)||!Root(self)||!(Read<unsigned char>(self,0x6c)&1))return;
     transferPainting=true;
@@ -1132,6 +1158,7 @@ static void PaintTransfer(void* self){
     // the visible right-side warehouse rows using its shared row routine.
     unsigned total=stockView.ready&&stockView.base==*reinterpret_cast<const unsigned*>(0x66873c)?
         (unsigned)stockView.loaded.size():0;
+    if(binOpen)total=0;
     transferScroll=(std::min)(transferScroll,total>5?total-5:0);
     unsigned selectedIndex=0xffffffffu;
     for(unsigned i=transferScroll;i<total&&i<transferScroll+5;++i){
@@ -1173,7 +1200,9 @@ static void PaintTransfer(void* self){
     SetText(Read<void*>(self,0x384),L"WAREHOUSE");
     // Never leave a synthetic selection available to native market handlers.
     ClearNativeSelection(self);
-    PaintActionCenter(self,TransferKey(self));
+    auto key=TransferKey(self);
+    PaintActionCenter(self,key);
+    PaintBins(self,key);
     transferPainting=false;
 }
 void __fastcall TransferDealerFill(void* self,void*){
@@ -1212,6 +1241,24 @@ static bool TransferEvent(void* self,int op,unsigned sender,unsigned value,int* 
         return true;
     }
     if(op==0x1a||op==0x26){
+        if(!sale&&sender){
+            for(unsigned i=0;i<5;i++){
+                if(sender!=(unsigned)Child(self,binControls[i]))continue;
+                if(busyRequest&&actionRequest||uncertain)return true;
+                if(i==0){static ULONGLONG last=0;auto tick=GetTickCount64();if(tick-last>200){binOpen=!binOpen;last=tick;}return true;}
+                if(!binOpen)return true;
+                binOpen=false;
+                if(i-1==storageBin)return true;
+                if(busyRequest)CloseRequest();
+                DropOffer();pageRequest=cargoPageRequest=false;
+                storageBin=i-1;spaceArch=0;transferArch=transferScroll=0;transferAmount=1;transferMaximum=0;
+                transferError.clear();wanted=StockKey();requested=StockKey();
+                stockView=WarehousePages();stockView.mode=L"local";stockView.base=*reinterpret_cast<const unsigned*>(0x66873c);
+                cargoView.Restart();for(auto& slot:transferVisible)slot=0;
+                nextSend=GetTickCount64()+160;ClearNativeSelection(self);return true;
+            }
+            if(binOpen&&sender!=(unsigned)Read<void*>(self,0x4d8)){binOpen=false;return true;}
+        }
         if(sender&&sender==(unsigned)Read<void*>(self,0x4d8)){
             if(sale){CancelSale(self);return false;}
             // Restore stock labels and disarm transfer before the original close.
@@ -1279,6 +1326,9 @@ static bool TestNativeTotalRow(){
     return row.label==-1&&row.value==2&&FormatSaleMoney(0)==L"$0";
 }
 static int PairTest(){
+    if(!SpaceFrame(Split(L"WH2|id|SPACE|0|123|125000|125000|1000|SmVrYQ=="),123)||pilotName!=L"Jeka"||
+       SpaceFrame(Split(L"WH2|id|SPACE|3|123|125000|125000|1000|SmVrYQ=="),123)||
+       VolumeText(125250)!=L"125.25"||VolumeText(0)!=L"0")return 0;
     if(!TestTransferInput()||!TestNativeTotalRow())return 0;
     const std::wstring id=L"0123456789abcdef0123456789abcdef",p=L"WH2|"+id+L"|";
     StockKey k;k.dealer=reinterpret_cast<void*>(1);k.good=101;k.arch=1007;k.baseId=12;k.cash=2684;k.price=66;
@@ -1301,6 +1351,7 @@ static int PairTest(){
     if(!feed(L"BEGIN|local|0|1|12|"+id+L"|1|0|0|7|14"))return 0;
     if(!feed(L"ROW|0|1007|178|0|V2F0ZXI=")||!feed(L"END|1"))return 0;
     if(QuotedLimit(offer,k,offer.when)!=7)return 0;
+    other=k;other.bin=1;if(QuotedLimit(offer,other,offer.when))return 0;
     other=k;other.withdraw=false;other.price=15;
     if(QuotedLimit(offer,other,offer.when)!=0)return 0;
     CloseRequest();DropOffer();

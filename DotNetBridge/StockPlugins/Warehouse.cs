@@ -244,11 +244,36 @@ public sealed class Warehouse : Plugin {
         VerifyIdentity(p,owner,character,baseId,path);
         if(Count(p.Cargo,arch)!=expected||SavedCount(path,arch)!=expected)throw new IOException("Saved cargo count mismatch");
     }
-    private void Transfer(Player p,string owner,string token,string countToken,bool deposit,Action<string> reply=null){
+    // Keep the normal SHA256 account key for compartment zero. Suffixes
+    // cannot overlap a real account hash. Never accept an owner from the wire.
+    internal static string Compartment(string owner,int bin){
+        if(bin<0||bin>3)throw new ArgumentOutOfRangeException("bin");
+        return bin==0?owner:owner+":C"+Number(bin);
+    }
+    private bool AnyPending(string owner){
+        for(int j=0;j<=3;++j)if(store.HasPending(Compartment(owner,j)))return true;
+        return false;
+    }
+    private static string Milli(double v){
+        return Double.IsNaN(v)||Double.IsInfinity(v)||v<0||v>1000000000?"-":Number((long)Math.Round(v*1000.0));
+    }
+    private static void SendSpace(Player p,string req,int bin,uint arch){
+        double used=0,free=p.RemainingHold;
+        try{
+            foreach(var item in p.Cargo.Items)if(!item.Mounted&&item.Count>0){
+                float v=Industry.Volume(item.ArchetypeId);
+                if(v<0||Single.IsNaN(v)||Single.IsInfinity(v)){used=-1;break;}
+                used+=(double)v*item.Count;
+            }
+        }catch(GameApiException){used=-1;}
+        Frame2(p,req,"SPACE",Number(bin),Number(arch),Milli(used),Milli(free),arch==0?"-":Milli(Industry.Volume(arch)),Enc(p.Name));
+    }
+    private void Transfer(Player p,string owner,string token,string countToken,bool deposit,Action<string> reply=null,int bin=0){
+        string stockOwner=Compartment(owner,bin);
         if(reply==null)reply=message=>p.Reply(message);
         AbandonPurchase(p.Id,"other warehouse transfer");
         pages.Remove(p.Id);
-        if(store.HasPending(owner)){reply("ERR Unresolved warehouse transfer. Contact administrator.");return;}
+        if(AnyPending(owner)){reply("ERR Unresolved warehouse transfer. Contact administrator.");return;}
         if(!Industry.Available){reply("ERR common.dll ABI not approved; cargo transfer disabled.");return;}
         string baseName,label;uint system;
         uint baseId=Docked(p,out baseName,out system),arch=Resolve(token,out label);
@@ -256,7 +281,7 @@ public sealed class Warehouse : Plugin {
         float volume=Industry.Volume(arch);
         if(Single.IsNaN(volume)||Single.IsInfinity(volume)||volume<0)throw new InvalidOperationException("Invalid cargo volume");
         var cargo=p.Cargo;int before=Count(cargo,arch);
-        long stock=store.Quantity(owner,baseId,arch);
+        long stock=store.Quantity(stockOwner,baseId,arch);
         int n;
         if(countToken.Equals("all",StringComparison.OrdinalIgnoreCase)){
             if(!deposit)throw new InvalidOperationException("Specify withdrawal amount explicitly");
@@ -282,7 +307,7 @@ public sealed class Warehouse : Plugin {
             // Validate the real save format before creating any durable intent or changing cargo.
             ConfirmSave(p,owner,character,baseId,path,arch,before);
             cargo=p.Cargo;
-            tx=store.Prepare(new WarehouseTransfer{Owner=owner,Character=character,BaseId=baseId,SystemId=system,ArchetypeId=arch,BaseName=baseName,Nickname=label,Count=n,Deposit=deposit,Before=before,After=after,Category=category});
+            tx=store.Prepare(new WarehouseTransfer{Owner=stockOwner,Character=character,BaseId=baseId,SystemId=system,ArchetypeId=arch,BaseName=baseName+(bin==0?"":" / Container "+Number(bin)),Nickname=label,Count=n,Deposit=deposit,Before=before,After=after,Category=category});
             if(deposit){
                 int remaining=n;
                 foreach(var c in cargo.Items){
@@ -294,7 +319,7 @@ public sealed class Warehouse : Plugin {
                 if(remaining!=0)throw new InvalidOperationException("Cargo slots changed");
             }else p.AddCargo(arch,n);
             ConfirmSave(p,owner,character,baseId,path,arch,after);
-            store.Complete(owner,tx);
+            store.Complete(stockOwner,tx);
             result="OK "+(deposit?"Stored ":"Retrieved ")+n+" x "+label+" at "+baseName+".";
         }catch(Exception e){
             if(tx==null)throw;
@@ -365,7 +390,7 @@ public sealed class Warehouse : Plugin {
             result.AddRange(store.List(owner,mode=="local"?b:0,page));
             more=result.Count==20;
         }
-        bool pending=store.HasPending(owner);
+        bool pending=AnyPending(owner);
         bool allow=mutable&&!pending&&Industry.Available;
         var ticket=new UiTicket{Id=Guid.NewGuid().ToString("N"),Owner=owner,Character=p.Name,Base=b,Deposit=mode=="cargo",Expires=uiClock.ElapsedMilliseconds+30000};
         foreach(var row in result)if(allow)ticket.Quantities[row.ArchetypeId]=row.Quantity;
@@ -424,7 +449,7 @@ public sealed class Warehouse : Plugin {
         public string Ticket,Owner,Character,Mode;
         public uint Base;
         public long Expires;
-        public int MaxAction; // zero means legacy page/select ticket
+        public int Bin;public int MaxAction; // zero means legacy page/select ticket
         public readonly Dictionary<uint,WarehouseLine> Rows=new Dictionary<uint,WarehouseLine>();
         public readonly Dictionary<uint,int> Prices=new Dictionary<uint,int>();
     }
@@ -450,7 +475,7 @@ public sealed class Warehouse : Plugin {
         if(p.Cash!=expected||saved!=expected)throw new IOException("Saved cash mismatch");
     }
     private string DirectPurchase(Player p,string owner,Offer offer,int n,int quoted){
-        if(!directBuy||!Industry.Available||store.HasPending(owner))throw new InvalidOperationException("Direct purchase unavailable or pending operation");
+        if(!directBuy||!Industry.Available||AnyPending(owner))throw new InvalidOperationException("Direct purchase unavailable or pending operation");
         AbandonPurchase(p.Id,"direct purchase");
         string baseName;uint sys,b=Docked(p,out baseName,out sys);
         Dictionary<uint,Offer> list;Offer current;
@@ -487,7 +512,7 @@ public sealed class Warehouse : Plugin {
         return price>=1&&price<=Int32.MaxValue?(int)price:0;
     }
     private string DirectSale(Player p,string owner,uint arch,int n,int quote){
-        if(!directSell||!Industry.Available||store.HasPending(owner))throw new InvalidOperationException("Direct sale unavailable or pending operation");
+        if(!directSell||!Industry.Available||AnyPending(owner))throw new InvalidOperationException("Direct sale unavailable or pending operation");
         AbandonPurchase(p.Id,"direct sale");
         string name;uint sys,b=Docked(p,out name,out sys);
         int cat=Category(arch),price=SellPrice(b,arch);
@@ -511,15 +536,15 @@ public sealed class Warehouse : Plugin {
             return "ERR Sale pending; contact administrator. "+tx;
         }finally{busy.Remove(owner);}
     }
-    private void Snapshot2(Player p,string req,string owner,string mode,int cat,int page,int pageSize=3,bool append=false){
+    private void Snapshot2(Player p,string req,string owner,string mode,int cat,int page,int pageSize=3,bool append=false,int bin=0){
         if(!append)pages.Remove(p.Id);
         uiTickets.Remove(p.Id);LoadCatalog();
         string baseName;uint sys,b=Docked(p,out baseName,out sys);
         var rows=new List<WarehouseLine>();bool more=false;
         var prices=new Dictionary<uint,int>();
         if(mode=="local"||mode=="sell"){
-            rows.AddRange(store.List(owner,b,page,cat,pageSize));
-            more=page<100000&&rows.Count==pageSize&&store.List(owner,b,page+1,cat,pageSize).Length>0;
+            rows.AddRange(store.List(Compartment(owner,bin),b,page,cat,pageSize));
+            more=page<100000&&rows.Count==pageSize&&store.List(Compartment(owner,bin),b,page+1,cat,pageSize).Length>0;
             if(mode=="sell")foreach(var r in rows)prices[r.ArchetypeId]=SellPrice(b,r.ArchetypeId);
         }else if(mode=="cargo"||mode=="shop"){
             var all=new List<WarehouseLine>();
@@ -549,8 +574,8 @@ public sealed class Warehouse : Plugin {
             if(skip<all.Count)rows.AddRange(all.GetRange(skip,Math.Min(pageSize,all.Count-skip)));
             more=all.Count>skip+pageSize;
         }else throw new InvalidOperationException("Unknown warehouse view");
-        bool pending=store.HasPending(owner),allow=!pending&&Industry.Available&&(mode!="shop"||directBuy)&&(mode!="sell"||directSell);
-        var ticket=new UiPage{Ticket=Guid.NewGuid().ToString("N"),Owner=owner,Character=p.Name,Base=b,Mode=mode,Expires=uiClock.ElapsedMilliseconds+120000};
+        bool pending=AnyPending(owner),allow=!pending&&Industry.Available&&(mode!="shop"||directBuy)&&(mode!="sell"||directSell);
+        var ticket=new UiPage{Bin=bin,Ticket=Guid.NewGuid().ToString("N"),Owner=owner,Character=p.Name,Base=b,Mode=mode,Expires=uiClock.ElapsedMilliseconds+120000};
         foreach(var r in rows)if(allow&&r.Quantity>0){
             int price;
             if(mode=="shop"||mode=="sell"){
@@ -600,12 +625,12 @@ public sealed class Warehouse : Plugin {
         if(cap<1)throw new InvalidOperationException("Insufficient cargo hold");
         return cap;
     }
-    private void Select2(Player p,string req,string owner,string mode,uint arch,bool loadQuote=false){
+    private void Select2(Player p,string req,string owner,string mode,uint arch,bool loadQuote=false,int bin=0,bool report=false){
         pages.Remove(p.Id);uiTickets.Remove(p.Id);LoadCatalog();
         string name;uint sys,b=Docked(p,out name,out sys);
         int cat=Category(arch);
         if(cat<0||Archetypes.FromGood(arch)!=arch)throw new InvalidOperationException("Unsupported selected item");
-        if(store.HasPending(owner)||!Industry.Available)throw new InvalidOperationException("Warehouse unavailable or pending operation");
+        if(AnyPending(owner)||!Industry.Available)throw new InvalidOperationException("Warehouse unavailable or pending operation");
         long qty;int price=0;
         if(mode=="shop"){
             Dictionary<uint,Offer> offers;Offer o;
@@ -617,21 +642,23 @@ public sealed class Warehouse : Plugin {
         }else if(mode=="cargo"){
             qty=Count(p.Cargo,arch);
         }else if(mode=="local"||mode=="sell"){
-            qty=store.Quantity(owner,b,arch);
+            qty=store.Quantity(Compartment(owner,bin),b,arch);
             if(mode=="sell"){price=SellPrice(b,arch);if(price<=0)throw new InvalidOperationException("Sale unavailable at this base");}
         }else throw new InvalidOperationException("Unknown selection source");
         if(qty<=0)throw new InvalidOperationException("No available quantity");
         if(loadQuote&&(mode!="local"||cat!=0))throw new InvalidOperationException("Commodity load quote only");
         int quoteLimit=loadQuote?CommodityLoadLimit(p,arch,qty):maximum;
         var row=new WarehouseLine{BaseId=b,SystemId=sys,ArchetypeId=arch,Nickname=Label(arch),BaseName=name,Category=cat,Quantity=qty};
-        var t=new UiPage{Ticket=Guid.NewGuid().ToString("N"),Owner=owner,Character=p.Name,Base=b,Mode=mode,Expires=uiClock.ElapsedMilliseconds+120000};
+        var t=new UiPage{Bin=bin,Ticket=Guid.NewGuid().ToString("N"),Owner=owner,Character=p.Name,Base=b,Mode=mode,Expires=uiClock.ElapsedMilliseconds+120000};
         t.Rows[arch]=row;if(mode=="shop"||mode=="sell")t.Prices[arch]=price;
         if(loadQuote)t.MaxAction=quoteLimit;
+        if(report)SendSpace(p,req,bin,arch);
         AddPage(p.Id,t);
         Frame2(p,req,"BEGIN",mode,Number(cat),"1",Number(b),t.Ticket,"1","0","0",Number(quoteLimit),Number(p.Cash));
         Frame2(p,req,"ROW","0",Number(arch),Number(qty),Number(price),Enc(DisplayName(arch,row.Nickname)));
         Frame2(p,req,"END","1");
     }
+    private bool UiCommodity(uint arch){LoadCatalog();return Category(arch)==0;}
     [Command("whui2")]
     public void Ui2(Player p,string args){
         if(!uiEnabled||!enabled||store==null)return;
@@ -643,6 +670,20 @@ public sealed class Warehouse : Plugin {
             long now=uiClock.ElapsedMilliseconds,last;
             if(uiLast.TryGetValue(p.Id,out last)&&now-last<100){Frame2(p,req,"ERROR",Enc("Request rate limit"));return;}
             uiLast[p.Id]=now;string owner=WarehouseStore.OwnerKey(p);
+            if(a[1]=="storage8"&&a.Length==5){
+                int bin=IndustryData.Int(a[2],0,3);
+                string side=a[3];
+                if(side!="cargo"&&side!="local")throw new InvalidOperationException("Invalid storage side");
+                int page=IndustryData.Int(a[4],1,128);
+                if(page==1)SendSpace(p,req,bin,0);
+                Snapshot2(p,req,owner,side,0,page,3,false,bin);return;
+            }
+            if(a[1]=="quote8"&&a.Length==5){
+                int bin=IndustryData.Int(a[2],0,3);
+                string side=a[3];uint arch=Id(a[4]);
+                if((side!="cargo"&&side!="local")||!UiCommodity(arch))throw new InvalidOperationException("Commodity only");
+                Select2(p,req,owner,side,arch,side=="local",bin,true);return;
+            }
             if(a[1]=="page"&&a.Length==5){
                 Snapshot2(p,req,owner,a[2],IndustryData.Int(a[3],0,4),IndustryData.Int(a[4],1,100000));return;
             }
@@ -662,7 +703,7 @@ public sealed class Warehouse : Plugin {
                 if(t==null)throw new InvalidOperationException("Refresh expired selection");
                 pages.Remove(p.Id);uiTickets.Remove(p.Id);
                 string bname;uint sys,b=Docked(p,out bname,out sys);
-                if(now>t.Expires||t.Owner!=owner||t.Character!=p.Name||t.Base!=b||store.HasPending(owner))throw new InvalidOperationException("Stale or locked selection");
+                if(now>t.Expires||t.Owner!=owner||t.Character!=p.Name||t.Base!=b||AnyPending(owner))throw new InvalidOperationException("Stale or locked selection");
                 uint arch=Id(a[3]);int n=IndustryData.Int(a[4],1,maximum);
                 if(!t.Rows.TryGetValue(arch,out r)||r.Quantity<n||(t.MaxAction>0&&n>t.MaxAction))throw new InvalidOperationException("Invalid selected amount");
                 if(t.Mode=="shop"){
@@ -675,9 +716,9 @@ public sealed class Warehouse : Plugin {
                     string result=DirectSale(p,owner,arch,n,t.Prices[arch]);
                     Frame2(p,req,result.StartsWith("OK ")?"OK":"ERROR",Enc(result));
                 }else{
-                    long count=t.Mode=="cargo"?Count(p.Cargo,arch):store.Quantity(owner,b,arch);
+                    long count=t.Mode=="cargo"?Count(p.Cargo,arch):store.Quantity(Compartment(owner,t.Bin),b,arch);
                     if(count!=r.Quantity)throw new InvalidOperationException("Quantity changed; refresh");
-                    Transfer(p,owner,Number(arch),Number(n),t.Mode=="cargo",s=>Frame2(p,req,s.StartsWith("OK ")?"OK":"ERROR",Enc(s)));
+                    Transfer(p,owner,Number(arch),Number(n),t.Mode=="cargo",s=>Frame2(p,req,s.StartsWith("OK ")?"OK":"ERROR",Enc(s)),t.Bin);
                 }
                 return;
             }
@@ -722,7 +763,7 @@ public sealed class Warehouse : Plugin {
             uint b=Docked(p,out name,out system);
             if(b!=requestedBase){Log("Auto-store refused: base mismatch "+b+"/"+requestedBase);return;}
             string owner=WarehouseStore.OwnerKey(p);
-            if(store.HasPending(owner)){Log("Auto-store refused: pending warehouse operation");return;}
+            if(AnyPending(owner)){Log("Auto-store refused: pending warehouse operation");return;}
             int cash=p.Cash,before=Count(p.Cargo,e.A);
             float price=Market.Price(b,e.A);
             if(Single.IsNaN(price)||Single.IsInfinity(price)||price<=0||cash<=0){Log("Auto-store refused: invalid price or cash");return;}
@@ -820,8 +861,9 @@ public sealed class Warehouse : Plugin {
                 p.Reply("Personal account warehouses; transfers only while docked at the item location.");return true;
             }
             if(verb=="pending"&&a.Length==1){
-                var rows=store.Pending(owner);if(rows.Length==0&&!store.HasPending(owner))p.Reply("No pending operations.");
+                var rows=store.Pending(owner);if(rows.Length==0&&!AnyPending(owner))p.Reply("No pending operations.");
                 else foreach(var x in rows)p.Reply("Pending "+x.Id+" at "+x.BaseName+" | "+x.Nickname+" x "+x.Count);
+                for(int j=1;j<=3;j++)foreach(var x in store.Pending(Compartment(owner,j)))p.Reply("Pending "+x.Id+" at "+x.BaseName+" | "+x.Nickname+" x "+x.Count);
                 foreach(string x in store.PendingPurchases(owner))p.Reply("Pending purchase "+x);
                 foreach(string x in store.PendingSales(owner))p.Reply("Pending sale "+x);return true;
             }
