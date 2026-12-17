@@ -54,7 +54,7 @@ public class Project {
   var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   foreach(Item i in Items){
    if(i==null||!System.Text.RegularExpressions.Regex.IsMatch(i.Name??"",@"^[a-zA-Z_][a-zA-Z_0-9]{0,63}\z")||!names.Add(i.Name))throw new Exception("Нужно уникальное имя латиницей без пробелов.");
-   if(i.Width<2||i.Height<2||i.Width>800||i.Height>600||i.X<0||i.Y<0||i.X>800||i.Y>600||
+   if(!Enum.IsDefined(typeof(WindowSkin),i.WindowStyle)||!Enum.IsDefined(typeof(BorderSkin),i.CellStyle)||i.Width<2||i.Height<2||i.Width>800||i.Height>600||i.X<0||i.Y<0||i.X>800||i.Y>600||
     i.FontSize<6||i.FontSize>100||i.Percent<0||i.Percent>100||i.Opacity<0||i.Opacity>100||i.Text==null||
     !Enum.IsDefined(typeof(Kind),i.Type)||!Enum.IsDefined(typeof(Align),i.Alignment)||
     !System.Text.RegularExpressions.Regex.IsMatch(i.RGB??"",@"^[0-9a-fA-F]{6}\z"))throw new Exception("Проверьте размер, RGB (6 знаков) и проценты.");
@@ -133,7 +133,7 @@ partial class Editor:Form {
   view.Controls.Add(canvas);
   Controls.Add(view);Controls.Add(left);Controls.Add(right);Controls.Add(bar);
   var status=new StatusStrip();status.Items.Add(info);Controls.Add(status);
-  Btn("Привязки",BindSelected);Btn("Склад",LoadStorage);Btn("Новый",()=>Replace(new Project(),""));Btn("Банк",()=>Replace(Project.Bank(),""));
+  Btn("Рамки",SetupSkins);Btn("Привязки",BindSelected);Btn("Склад",LoadStorage);Btn("Новый",()=>Replace(new Project(),""));Btn("Банк",()=>Replace(Project.Bank(),""));
   Btn("Открыть",OpenFile);Btn("Сохранить",()=>Write(false));Btn("Копия файла",()=>Write(true));
   Btn("↶",()=>History(undo,redo));Btn("↷",()=>History(redo,undo));Btn("Дубль",Duplicate);Btn("Удалить",Remove);
   Btn("↑",()=>Layer(1));Btn("↓",()=>Layer(-1));
@@ -193,7 +193,7 @@ partial class Editor:Form {
   var map=p.Items.ToDictionary(i=>i.Name,i=>new TreeNode(i.Name){Tag=i,Name=i.Name});
   foreach(var i in p.Items)(String.IsNullOrEmpty(i.Parent)?tree.Nodes:map[i.Parent].Nodes).Add(map[i.Name]);
   tree.ExpandAll();tree.EndUpdate();busy=false;
-  Text="FLNativeUI Designer 0.4   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
+  Text="FLNativeUI Designer 0.5   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
   SelectItem(selected);ScheduleLive();
  }
  void Commit(){
@@ -312,13 +312,13 @@ partial class Editor:Form {
      case Kind.AssetSpace:
       g.FillRectangle(fill,r);g.DrawRectangle(edge,x,y,w-1,h-1);
       int slotColumns,lines;
-      foreach(var slot in Slots(i,r,out slotColumns,out lines))g.DrawRectangle(edge,slot.X,slot.Y,slot.Width-1,slot.Height-1);
+      foreach(var slot in Slots(i,r,out slotColumns,out lines)){
+       g.DrawRectangle(edge,slot.X,slot.Y,slot.Width-1,slot.Height-1);
+       if(i.CellStyle==BorderSkin.DoubleLine&&slot.Width>10&&slot.Height>10)g.DrawRectangle(pen,slot.X+3,slot.Y+3,slot.Width-7,slot.Height-7);
+      }
       Caption(g,i,"ASSET SPACE  /  "+slotColumns+" × "+lines,r,b);break;
      case Kind.Panel:case Kind.Window:
-      int d=Math.Min(10,Math.Min(w,h)/3);
-      Point[] a={new Point(x,y+d),new Point(x+d,y),new Point(u-d,y),new Point(u,y+d),new Point(u,v-d),new Point(u-d,v),new Point(x+d,v),new Point(x,v-d)};
-      g.FillPolygon(fill,a);g.DrawPolygon(edge,a);
-      if(w>16&&h>16)g.DrawRectangle(edge,x+6,y+6,w-13,h-13);
+      Skin(g,r,i.WindowStyle,i.Opacity);
       Caption(g,i,i.Text,new Rectangle(x,y+8,w,26),b);break;
      case Kind.Separator:g.DrawLine(pen,x,m,u,m);break;
      case Kind.Slider:case Kind.ProgressBar:
@@ -342,6 +342,7 @@ partial class Editor:Form {
      case Kind.Label:Caption(g,i,i.Text,r,b);break;
      default:
       g.FillRectangle(fill,r);g.DrawRectangle(pen,x,y,w-1,h-1);
+      if(i.DoubleBorder&&(i.Type==Kind.Button||i.Type==Kind.ComboBox)&&w>10&&h>10)g.DrawRectangle(edge,x+3,y+3,w-7,h-7);
       string t=i.Text;
       if(i.Type==Kind.AssetSlot){g.DrawRectangle(pen,x+3,y+2,Math.Max(1,h-5),Math.Max(1,h-5));Caption(g,i,"S",new Rectangle(x,y,h,h),b);}
       if(i.Type==Kind.ComboBox)t+="   ▼";
@@ -368,6 +369,16 @@ partial class Editor:Form {
   using(var e=new Editor()){
    e.Show();Application.DoEvents();
    e.resolution.SelectedIndex=0;e.zoom.SelectedItem="100";e.ScaleView();
+   foreach(WindowSkin style in Enum.GetValues(typeof(WindowSkin))){
+    e.p.Find("Window1").WindowStyle=style;
+    Check(Project.Load(e.p.Save()).Find("Window1").WindowStyle==style);
+    Check(BitConverter.ToInt32(e.Snapshot(),32)==3+(int)style);
+    using(var img=new Bitmap(800,600))using(var g=Graphics.FromImage(img))e.Draw(g);
+   }
+   e.p.Find("Window1").WindowStyle=WindowSkin.NeuroNet;
+   bool refused=false;
+   try{Variant(new byte[31896],true);}catch(InvalidDataException){refused=true;}
+   Check(refused);
    string layout=e.p.Save();AtomicLive("FLNativeUI.live",e.Snapshot());AtomicLive("FLNativeUI.live",e.Snapshot());e.preview.Checked=true;
    Check(e.store!=null&&e.columns==3&&e.store.Used==35);
    e.StorageClick(new Point(70,160));Check(e.store.source==1&&e.store.target==0);

@@ -9,6 +9,13 @@ static unsigned char data[live::MaxBytes+1];
 int main(){
  FILE* f=nullptr;assert(!fopen_s(&f,"FLNativeUI.live","rb"));auto n=fread(data,1,sizeof data,f);fclose(f);
  assert(live::Decode(layout,data,n));assert(layout.header.pages==4);
+ auto fit=live::Bounds(layout);
+ assert(fit.index==0&&fit.sx>1.20f&&fit.sx<1.22f&&fit.sy>2.19f&&fit.sy<2.21f&&fit.dx==0&&fit.dy<0);
+ for(int kind=3;kind<=6;++kind){
+  data[32]=(unsigned char)kind;
+  assert(live::Decode(layout,data,n)&&live::Bounds(layout).kind==kind);
+ }
+ data[32]=3;assert(live::Decode(layout,data,n));
  int sources=0,slots=0;
  for(int i=0;i<layout.header.count;i++){
   auto& p=layout.items[i];if(p.box.action)sources++;

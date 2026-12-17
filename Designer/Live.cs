@@ -71,15 +71,15 @@ partial class Editor {
     if(field!=i||model==null){add(r,1,0,j=>i.Name);continue;}
     for(int k=0;k<slots.Length;k++){
      int idx=k;
-     add(slots[k],2,0,j=>{
+     add(slots[k],i.CellStyle==BorderSkin.DoubleLine?8:i.CellStyle==BorderSkin.OccupiedOnly?9:2,0,j=>{
       var item=model.ItemsAt(j).ElementAtOrDefault(idx+(j==model.source?model.offset*cols:0));
       return item==null?"":(item==model.chosen?"> ":"")+item.name+" x "+item.qty;
      });
     }
    }else if(i.Type==Kind.Panel||i.Type==Kind.Window){
-    add(r,3,0,j=>label);
+    add(r,3+(int)i.WindowStyle,0,j=>label);
    }else if(n>=0){
-    add(r,1,n+1,j=>(n==j?"> ":"")+label);
+    add(r,i.DoubleBorder?7:1,n+1,j=>(n==j?"> ":"")+label);
    }else if(i.Type==Kind.Table||i.Type==Kind.ListBox){
     string[] rows=label.Split(';');int height=r.Height/rows.Length;
     for(int q=0;q<rows.Length;q++){
@@ -93,12 +93,12 @@ partial class Editor {
     if(i.Type==Kind.ScrollBar)label="";
     if(store!=null&&i==combo)label=ToName();
     if(i.Type==Kind.ComboBox||i.Role==LinkRole.SourceMenu)label+="  v";
-    add(r,i.Type==Kind.Label?0:1,0,j=>label);
+    add(r,i.Type==Kind.Label?0:i.DoubleBorder&&(i.Type==Kind.Button||i.Type==Kind.ComboBox)?7:1,0,j=>label);
    }
   }
   if(pieces.Count==0)throw new Exception("Нет видимых элементов.");
   using(var stream=new MemoryStream())using(var w=new BinaryWriter(stream)){
-   w.Write(0x34554c46);w.Write(pieces.Count);w.Write(pages);w.Write(model==null?0:model.source);
+   w.Write(0x35554c46);w.Write(pieces.Count);w.Write(pages);w.Write(model==null?0:model.source);
    foreach(var c in pieces){
     w.Write(c.rect.X);w.Write(c.rect.Y);w.Write(c.rect.Width);w.Write(c.rect.Height);w.Write(c.kind);w.Write(c.action);
     foreach(string str in c.text){

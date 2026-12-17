@@ -1,4 +1,4 @@
-// FLNativeUI Live v0.4. Independent native UI experiment, no network
+// FLNativeUI Live v0.5. Independent native UI experiment, no network
 // or wallet actions. Verified static addresses for one supplied PE32 build.
 // All calls occur at the ordinary UI tick, outside the engine's list walk.
 #define WIN32_LEAN_AND_MEAN
@@ -23,7 +23,7 @@ static HMODULE dll=nullptr;
 static wchar_t logPath[MAX_PATH]={};
 static void* root=nullptr;
 static bool keyDown=false,failed=false,pinned=false,installed=false;
-struct Node{void* frame;void* caption;char buttonId[28],labelId[28];};
+struct Node{void* frame;void* inner;char innerId[28];void* caption;char buttonId[28],labelId[28];};
 static Node nodes[live::Capacity];
 static live::Layout current,incoming;
 static unsigned char bytes[live::MaxBytes];
@@ -82,7 +82,7 @@ static bool SetText(void* p,const wchar_t* s){
 }
 static int __fastcall RootEvent(void* self,void*,int op,unsigned sender,unsigned arg){
     if(self==root&&sender&&(op==0x1a||op==0x26)){
-        for(int i=0;i<current.header.count;i++)if(sender==reinterpret_cast<unsigned>(nodes[i].frame)){
+        for(int i=0;i<current.header.count;i++)if(sender==reinterpret_cast<unsigned>(nodes[i].frame)||sender==reinterpret_cast<unsigned>(nodes[i].inner)){
             int action=current.items[i].box.action;
             if(action)pending=action-1;
             return 1;
@@ -106,20 +106,57 @@ static void Fail(){
     Log("Probe disabled after native fault; original UI tick retained.");
 }
 static void* AddText(const char* name,const wchar_t* text,float x,float y,float width){
-    Vec pos={x,y,-.83f};
+    Vec pos={x,y,-.999f};
     auto p=fn<TextFn>(0x5a0e30)(root,name,"ItemName",pos,nullptr,width,.045f,1.0f,0,1,0,true);
     if(!Is(p,TEXT_VT,root)||!SetText(p,text))return nullptr;
     Show(p,true);return p;
+}
+struct Matrix {float axes[9];float translation[3];};
+static_assert(sizeof(Matrix)==48,"model transform");
+using GetMatrix=const Matrix*(__stdcall*)(void*,int);
+using SetMatrix=void(__stdcall*)(void*,int,const Matrix*);
+using RefreshModel=void(__stdcall*)(void*,int,int,int);
+static bool FitFrame(const live::Fit& fit){
+    if(!OwnRoot())return false;
+    auto slot=*reinterpret_cast<void***>(0x5c6d90);
+    void* engine=slot?*slot:nullptr;
+    int model=field<int>(root,0x84);
+    if(!engine||model<0)return false;
+    auto vt=field<uintptr_t*>(engine,0);
+    if(!vt||!vt[0xa0/4]||!vt[0x9c/4]||!vt[0x6c/4])return false;
+    const Matrix* base=fn<GetMatrix>(vt[0xa0/4])(engine,model);
+    if(!base)return false;
+    Matrix m=*base;
+    for(int i=0;i<3;i++){m.axes[i]*=fit.sx;m.axes[i+3]*=fit.sy;}
+    m.translation[0]+=fit.dx;m.translation[1]+=fit.dy;
+    fn<SetMatrix>(vt[0x9c/4])(engine,model,&m);
+    fn<RefreshModel>(vt[0x6c/4])(engine,model,0,0);
+    char line[128];sprintf_s(line,"Fitted root style=%d scale=%.3f/%.3f offset=%.3f/%.3f",fit.kind,fit.sx,fit.sy,fit.dx,fit.dy);Log(line);
+    return true;
+}
+static const char* SkinPath(int kind){
+    if(kind==4||kind==5){
+        wchar_t path[MAX_PATH];wcscpy_s(path,filePath);
+        wchar_t* tail=wcsrchr(path,L'\\');
+        if(tail&&tail-path<MAX_PATH-64){
+            tail[1]=0;
+            wcscat_s(path,kind==4?L"..\\DATA\\INTERFACE\\NEURONET\\FLV05_OUT.cmp":L"..\\DATA\\INTERFACE\\NEURONET\\FLV05_MIN.cmp");
+            WIN32_FILE_ATTRIBUTE_DATA stat={};
+            if(GetFileAttributesExW(path,GetFileExInfoStandard,&stat)&&!stat.nFileSizeHigh&&stat.nFileSizeLow==31896)
+                return kind==4?"Interface\\NeuroNet\\FLV05_OUT.cmp":"Interface\\NeuroNet\\FLV05_MIN.cmp";
+        }
+        Log("Optional frame unavailable. Using NeuroNet.");
+    }
+    return "Interface\\NeuroNet\\errorexplanation.cmp";
 }
 static bool Open(){
     if(Find(rootName))return false;
     root=fn<CreateFn>(0x59db20)(rootName,"StaticControl",nullptr,nullptr);
     if(!Is(root,STATIC_VT,nullptr)||Find(rootName)!=root){Reset();return false;}
     Show(root,false);
-    // Same ABI as 43D222 (top-level BriefingParentWindow). Model is the
-    // original prompt frame used at 472B7E; no new model or overlay.
+    auto fit=live::Bounds(current);
     Vec pos={0,0,-1.7f},zero={0,0,0};
-    fn<InitStatic>(0x588540)(root,"Interface\\NeuroNet\\errorexplanation.cmp",
+    fn<InitStatic>(0x588540)(root,SkinPath(fit.kind),
         pos,nullptr,zero,0,0,0,1,0,0,1,0,0,0,zero);
     fn<PosFn>(0x5896b0)(root,zero);
     // Coordinate scale estimated from the independent F11 probe at 800x600.
@@ -129,14 +166,25 @@ static bool Open(){
         auto& n=nodes[i];auto& part=current.items[i];auto b=part.box;
         sprintf_s(n.buttonId,"FLV_B_%03d",i);sprintf_s(n.labelId,"FLV_T_%03d",i);
         const float cx=(b.x+b.w*.5f-400)*unit,cy=(300-b.y-b.h*.5f)*unit;
-        if(b.kind){
-            Vec center={cx,cy,-1.f},half={b.w*.5f*unit,b.h*.5f*unit,0};
+        bool panel=live::Panel(b.kind);
+        bool visible=b.kind!=9||part.text[page][0]!=0;
+        if(b.kind&&(!panel||fit.index!=i||b.kind==6)){
+            int inset=panel&&fit.index==i?10:0;
+            if(b.w<=2*inset||b.h<=2*inset)inset=0;
+            Vec center={cx,cy,-1.f},half={(b.w*.5f-inset)*unit,(b.h*.5f-inset)*unit,0};
             n.frame=fn<ButtonFn>(0x5a1950)(root,n.buttonId,nullptr,center,half,0,0,0,0,0,0);
             if(!Is(n.frame,BUTTON_VT,root))return false;
-            Show(n.frame,true);
+            Show(n.frame,visible);
+            if((b.kind==7||b.kind==8||(panel&&b.kind==6&&fit.index!=i))&&b.w>10&&b.h>10){
+                half.x-=3*unit;half.y-=3*unit;
+                sprintf_s(n.innerId,"FLV_I_%03d",i);
+                n.inner=fn<ButtonFn>(0x5a1950)(root,n.innerId,nullptr,center,half,0,0,0,0,0,0);
+                if(!Is(n.inner,BUTTON_VT,root))return false;
+                Show(n.inner,true);
+            }
         }
         if(b.w>=14&&b.h>=12){
-            float top=b.kind==3?(300-b.y-5)*unit:cy+.014f;
+            float top=panel?(300-b.y-10)*unit:cy+.012f;
             n.caption=AddText(n.labelId,part.text[page],(b.x-400)*unit,top,b.w*unit);
             if(!n.caption)return false;
         }
@@ -149,6 +197,7 @@ static bool Open(){
     shadow.slots[0xa8/4]=reinterpret_cast<uintptr_t>(&RootEvent);
     field<uintptr_t>(root,0)=reinterpret_cast<uintptr_t>(shadow.slots);
     Show(root,true);
+    if(!FitFrame(fit))Log("Frame transform unavailable.");
     Log("Live layout opened. F11 closes.");
     return true;
 }
@@ -156,6 +205,10 @@ static bool UpdateLabels(){
     if(!OwnRoot())return false;
     for(int i=0;i<current.header.count;i++){
         Node& n=nodes[i];
+        if(current.items[i].box.kind==9){
+            if(!Is(n.frame,BUTTON_VT,root))return false;
+            Show(n.frame,current.items[i].text[page][0]!=0);
+        }
         if(n.caption&&!SetText(n.caption,current.items[i].text[page]))return false;
     }
     return true;
@@ -258,7 +311,7 @@ static bool Init(){
         Log("Unsupported or modified executable; no patch.");return false;
     }
     installed=Patch(TICK,reinterpret_cast<uintptr_t>(&Frame));
-    Log(installed?"Live 0.4 loaded. F11.":"UI tick call site occupied or unpatchable; no probe.");
+    Log(installed?"Live 0.5 loaded. F11.":"UI tick call site occupied or unpatchable; no probe.");
     return installed;
 }
 }

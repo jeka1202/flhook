@@ -148,6 +148,7 @@ partial class Editor {
   Action<Item,Rectangle,string,bool> box=(i,r,t,active)=>{
    if(r.IsEmpty)return;
    g.FillRectangle(Brushes.MidnightBlue,r);g.DrawRectangle(active?Pens.Gold:Pens.LightBlue,r);
+   if((i==space?i.CellStyle==BorderSkin.DoubleLine:i.DoubleBorder)&&r.Width>10&&r.Height>10)g.DrawRectangle(Pens.CadetBlue,r.X+3,r.Y+3,r.Width-6,r.Height-6);
    Caption(g,i,t,r,active?Brushes.Gold:Brushes.LightBlue);
   };
   for(int n=0;n<places.Count;n++)box(places[n],Place(n),places[n].Text,store.source==n);
@@ -162,7 +163,7 @@ partial class Editor {
   Caption(g,capacity,"PILOT  "+store.Used+" / 100",rect,Brushes.White);}
   if(store.Current.Count==0)Caption(g,space,"EMPTY",area,Brushes.LightBlue);
   for(int j=0;j<cells.Length;j++){
-   var a=store.Current.ElementAtOrDefault(store.offset*columns+j);if(a==null)break;
+   var a=store.Current.ElementAtOrDefault(store.offset*columns+j);if(a==null){if(space.CellStyle!=BorderSkin.OccupiedOnly)box(space,cells[j],"",false);continue;}
    box(space,cells[j],a.name+"  × "+a.qty,a==store.chosen);
   }
   foreach(var bar in new[]{goodsBar,placesBar}){
