@@ -63,21 +63,34 @@ sealed class PanelForm : Form {
         for(int i=0;i<80&&messages.TryDequeue(out var line);i++)log.AppendText(line+Environment.NewLine);
     }
     PanelForm(){
-        Text="FLPilot 0.1   /   Тестовый сервер Freelancer";
-        ClientSize=new Size(930,600);MinimumSize=new Size(880,510);
-        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(12)};
-        foreach(int h in new[]{48,48,180,48,30,0})grid.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
+        Text="FLPilot 0.2   /   Тестовый сервер Freelancer";
+        ClientSize=new Size(990,660);MinimumSize=new Size(880,510);
+        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=7,Padding=new Padding(12)};
+        foreach(int h in new[]{48,48,48,180,48,30,0})grid.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
         Controls.Add(grid);
         grid.Controls.Add(Row("Сервер",host,"Порт",port,"Пароль",password,"Префикс",prefix,"Пилотов",count));
+        var faction=new TextBox{Text="new_player",Width=120};
+        var home=new TextBox{Text="li01_01_base",Width=125};
+        var package=new TextBox{Text="ge_fighter",Width=115};
+        var pilot=new TextBox{Text="trent",Width=85};
+        var fresh=new CheckBox{Text="Новый профиль",AutoSize=true};
+        var config=Row("Фракция",faction,"База",home,"Пакет",package,"Пилот",pilot,fresh);
+        grid.Controls.Add(config);
         var start=Btn("Подключить",()=>{});
         var stop=Btn("Отключить всех",()=>{});
         stop.Enabled=false;
         void Connected(bool yes){
-            grid.GetControlFromPosition(0,0)!.Enabled=start.Enabled=!yes;stop.Enabled=yes;
+            grid.GetControlFromPosition(0,0)!.Enabled=start.Enabled=!yes;stop.Enabled=yes;config.Enabled=!yes;
         }
         start.Click+=(_,_)=>{
             try{
                 var o=Settings(host.Text.Trim(),(int)port.Value,prefix.Text,Identity(prefix.Text),password.Text);
+                if(fresh.Checked){
+                    o.AccountPrefix=Identity("short:"+prefix.Text)[..10];
+                    o.NamePrefix=prefix.Text[..Math.Min(9,prefix.Text.Length)]+Identity("display:"+prefix.Text)[..4];
+                }
+                o.Faction=faction.Text.Trim();o.Base=home.Text.Trim();o.Package=package.Text.Trim();o.Pilot=pilot.Text.Trim();
+                if(new[]{o.Faction,o.Base,o.Package,o.Pilot}.Any(x=>!Regex.IsMatch(x,@"^[a-zA-Z0-9_-]{1,63}$")))throw new ArgumentException("Проверьте стартовые параметры.");
                 int n=(int)count.Value;
                 manager=new BotManager(o){StaggerSeconds=1.5};
                 manager.Logged+=(b,level,line)=>Write($"[{b?.CharName}] {line}");
