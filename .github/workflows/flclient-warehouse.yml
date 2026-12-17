@@ -1,7 +1,7 @@
-name: Warehouse Storage 0.8.8
+name: Warehouse Storage 0.8.9
 on:
   push:
-    branches: [warehouse-dealer-storage-v088]
+    branches: [warehouse-dealer-storage-v089]
     paths:
       - 'FLClient/**'
       - 'DotNetBridge/**'
@@ -51,6 +51,6 @@ jobs:
           copy /Y DotNetBridge\dist\FLHook.NET\Plugins\Warehouse.cs FLClient\dist\Server\FLHook.NET\Plugins\ || exit /b 1
       - uses: actions/upload-artifact@v4
         with:
-          name: Warehouse-Storage-v0.8.8-client-server-x86
+          name: Warehouse-Storage-v0.8.9-client-server-x86
           path: FLClient/dist/
           if-no-files-found: error

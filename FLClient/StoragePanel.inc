@@ -65,6 +65,13 @@ static void BinControl(void* root,unsigned id,float x,float y,float width,const 
     if(!p||Read<void*>(p,4)!=root)return;
     if(id>=6&&!SetText(p,label.c_str()))return;
     ControlOp(p,1,0,0);
+    // Only the dropdown wire borders use the native pulsing highlight.
+    // Keep the caption, selected backing and the toggle's own hover intact.
+    if(id>=1&&id<=5){
+        const unsigned char flags=Read<unsigned char>(p,0x35c);
+        const bool hovered=GameBinHit()==static_cast<int>(id);
+        WriteUi<unsigned char>(p,0x35c,static_cast<unsigned char>((flags&~2u)|(hovered?2u:0u)));
+    }
 }
 static void MenuButton(void* root,unsigned id,const std::wstring& text,bool active=false){
     BinBacking(root,id,active);
@@ -79,7 +86,6 @@ static void PaintMenu(void* self){
         bool more=i==4;
         if(more?binNames.size()<=4:n>=binNames.size())continue;
         std::wstring line=more?L"PgDn   NEXT PAGE":L"["+std::to_wstring(i+1)+L"]   "+BinName(n);
-        if(GameBinHit()==(int)i+1)line=L"> "+line;
         MenuButton(self,1+i,line,!more&&n==storageBin);
     }
 }
