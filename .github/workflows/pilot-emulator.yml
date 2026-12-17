@@ -1,0 +1,32 @@
+name: FLPilot Emulator
+on:
+  push:
+    branches: [pilot-emulator-v01]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  client:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: TheHuor/FLTestClient
+          ref: 4cecaa1f708bab39d2ddfb4dbe91b623b36fac36
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet publish PilotEmulator/FLPilot.csproj -c Release -r win-x86 --self-contained true -o dist
+      - name: Offline smoke test
+        run: |
+          $p = Start-Process .\dist\FLPilot.exe -ArgumentList '--test' -PassThru
+          if (!$p.WaitForExit(20000) -or $p.ExitCode -ne 0) { throw "Test failed $($p.ExitCode)" }
+          Copy-Item upstream/LICENSE dist/FLTestClient-LICENSE.txt
+          Copy-Item PilotEmulator/README_RU.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FLPilot-0.1-win-x86
+          path: dist

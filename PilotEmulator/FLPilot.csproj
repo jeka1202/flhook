@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<OutputType>WinExe</OutputType>
+<TargetFramework>net10.0-windows</TargetFramework>
+<UseWindowsForms>true</UseWindowsForms>
+<ImplicitUsings>enable</ImplicitUsings>
+<Nullable>enable</Nullable>
+<PlatformTarget>x86</PlatformTarget>
+</PropertyGroup>
+<ItemGroup><ProjectReference Include="../upstream/FLTestClient.Core/FLTestClient.Core.csproj"/></ItemGroup>
+</Project>
