@@ -138,7 +138,7 @@ partial class Editor:Form {
   Btn("↶",()=>History(undo,redo));Btn("↷",()=>History(redo,undo));Btn("Дубль",Duplicate);Btn("Удалить",Remove);
   Btn("↑",()=>Layer(1));Btn("↓",()=>Layer(-1));
   snap.CheckOnClick=preview.CheckOnClick=true;snap.Checked=true;bar.Items.Add(snap);bar.Items.Add(preview);
-  snap.CheckedChanged+=delegate{canvas.Invalidate();};preview.CheckedChanged+=delegate{grid.Enabled=left.Enabled=!preview.Checked;StartPreview();};
+  snap.CheckedChanged+=delegate{canvas.Invalidate();};preview.CheckedChanged+=delegate{grid.Enabled=left.Enabled=!preview.Checked;StartPreview();ScheduleLive();};
   canvas.MouseWheel+=(s,e)=>ScrollStorage(World(e.Location),-Math.Sign(e.Delta));
   view.MouseWheel+=(s,e)=>ScrollStorage(World(canvas.PointToClient(view.PointToScreen(e.Location))),-Math.Sign(e.Delta));
   Combo(resolution,new[]{"800x600","1024x768","1280x720","1920x1080","2560x1440"});
@@ -164,7 +164,7 @@ partial class Editor:Form {
   };
   FormClosing+=(s,e)=>{e.Cancel=!Discard();};
   Shown+=delegate{ScaleView();};
-  ResetProject(p,"");LoadStorage();
+  LiveInit(status);ResetProject(p,"");LoadStorage();
  }
  void LoadStorage(){
   try{Replace(Project.Load(File.ReadAllText(Path.Combine(Application.StartupPath,"STORAGE.flui"))),"");}
@@ -193,8 +193,8 @@ partial class Editor:Form {
   var map=p.Items.ToDictionary(i=>i.Name,i=>new TreeNode(i.Name){Tag=i,Name=i.Name});
   foreach(var i in p.Items)(String.IsNullOrEmpty(i.Parent)?tree.Nodes:map[i.Parent].Nodes).Add(map[i.Name]);
   tree.ExpandAll();tree.EndUpdate();busy=false;
-  Text="FLNativeUI Designer 0.3   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
-  SelectItem(selected);
+  Text="FLNativeUI Designer 0.4   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
+  SelectItem(selected);ScheduleLive();
  }
  void Commit(){
   try{
@@ -273,7 +273,7 @@ partial class Editor:Form {
  Point World(Point pt){return new Point((int)Math.Round(pt.X/sx),(int)Math.Round(pt.Y/sy));}
  void Down(object s,MouseEventArgs e){
   if(e.Button!=MouseButtons.Left)return;
-  if(preview.Checked){view.Focus();StorageClick(World(e.Location));return;}
+  if(preview.Checked){view.Focus();StorageClick(World(e.Location));ScheduleLive();return;}
   view.Focus();start=World(e.Location);
   SelectItem(p.Items.LastOrDefault(i=>p.Shown(i)&&p.Box(i).Contains(start)));
   if(selected==null)return;
@@ -368,12 +368,12 @@ partial class Editor:Form {
   using(var e=new Editor()){
    e.Show();Application.DoEvents();
    e.resolution.SelectedIndex=0;e.zoom.SelectedItem="100";e.ScaleView();
-   string layout=e.p.Save();e.preview.Checked=true;
+   string layout=e.p.Save();AtomicLive("FLNativeUI.live",e.Snapshot());AtomicLive("FLNativeUI.live",e.Snapshot());e.preview.Checked=true;
    Check(e.store!=null&&e.columns==3&&e.store.Used==35);
    e.StorageClick(new Point(70,160));Check(e.store.source==1&&e.store.target==0);
    e.ScrollStorage(new Point(300,300),1);Check(e.store.offset==1);
    e.ScrollStorage(new Point(300,300),-1);e.StorageClick(new Point(260,160));
-   Check(e.store.Max==65&&!e.store.Move(66)&&!e.store.Move(0)&&e.store.Move(65)&&e.store.Used==100);
+   Check(!e.Snapshot().SequenceEqual(File.ReadAllBytes("FLNativeUI.live")));Check(e.store.Max==65&&!e.store.Move(66)&&!e.store.Move(0)&&e.store.Move(65)&&e.store.Used==100);
    e.store.chosen=e.store.Current[0];Check(!e.store.Move(1));
    e.store.target=2;Check(e.store.Move(35)&&e.store.Count("Food")==100);
    e.store.Select(2);e.store.target=3;e.store.chosen=e.store.Current[0];

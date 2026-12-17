@@ -1,7 +1,7 @@
 name: FLNativeUI Designer
 on:
   push:
-    branches: [flnativeui-designer-v03]
+    branches: [flnativeui-designer-v04]
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,13 @@ jobs:
       - name: Compile x86 and test WinForms editor
         shell: cmd
         run: call Designer\build.cmd
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Build game preview and validate snapshot
+        shell: cmd
+        run: call Designer\native.cmd
       - uses: actions/upload-artifact@v4
         with:
-          name: FLNativeUI-Designer-0.3-x86
+          name: FLNativeUI-Designer-0.4-x86
           path: Designer/

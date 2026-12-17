@@ -15,6 +15,7 @@ sealed class Storage {
  internal const int Limit=100;
  internal int source,target=1,offset,first;
  internal Stack chosen;
+ internal List<Stack> ItemsAt(int index){return cargo[index];}
  internal List<Stack> Current {get{return cargo[source];}}
  readonly int pilot;
  internal int Used {get{return pilot<0?0:cargo[pilot].Sum(a=>a.qty*a.volume);}}
@@ -92,7 +93,7 @@ partial class Editor {
   if(store==null)return;
   if(placesBar!=null&&(Rect(placesBar).Contains(pt)||places.Any(x=>x.Role==LinkRole.Container&&Place(places.IndexOf(x)).Contains(pt))))store.first=Math.Max(0,Math.Min(LastPlace(),store.first+dir));
   else if(area.Contains(pt)||Rect(goodsBar).Contains(pt))store.offset=Math.Max(0,Math.Min(LastRow(),store.offset+dir));
-  canvas.Invalidate();
+  canvas.Invalidate();ScheduleLive();
  }
  void Choose(Item anchor,bool dest){
   var options=Options(anchor,dest).ToArray();
@@ -101,7 +102,7 @@ partial class Editor {
   foreach(int j in options){
    int index=j;
    var option=new ToolStripMenuItem(store.locations[j]){Checked=j==(dest?store.target:store.source)};
-   option.Click+=delegate{if(dest)store.target=index;else ChangeSource(index);info.Text=Hint();canvas.Invalidate();};menu.Items.Add(option);
+   option.Click+=delegate{if(dest)store.target=index;else ChangeSource(index);ScheduleLive();info.Text=Hint();canvas.Invalidate();};menu.Items.Add(option);
   }
   menu.Closed+=delegate{BeginInvoke(new Action(menu.Dispose));};
   var r=Rect(anchor);menu.Show(canvas,new Point((int)(r.Left*sx),(int)(r.Bottom*sy)));
@@ -139,7 +140,7 @@ partial class Editor {
    if(j>=0){store.chosen=store.Current.ElementAtOrDefault(store.offset*columns+j);
     if(store.chosen!=null)info.Text=store.chosen.name+" × "+store.chosen.qty+"    •    Объём единицы "+store.chosen.volume+"    •    Доступно для переноса "+store.Max;}
   }
-  canvas.Invalidate();
+  canvas.Invalidate();ScheduleLive();
  }
  bool Dynamic(Item i){return store!=null&&(places.Contains(i)||i==send||i==combo||i==capacity||i==goodsBar||i==placesBar||i==space||menus.Contains(i));}
  void StorageDraw(Graphics g){
