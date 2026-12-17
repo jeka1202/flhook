@@ -193,7 +193,7 @@ partial class Editor:Form {
   var map=p.Items.ToDictionary(i=>i.Name,i=>new TreeNode(i.Name){Tag=i,Name=i.Name});
   foreach(var i in p.Items)(String.IsNullOrEmpty(i.Parent)?tree.Nodes:map[i.Parent].Nodes).Add(map[i.Name]);
   tree.ExpandAll();tree.EndUpdate();busy=false;
-  Text="FLNativeUI Designer 0.5   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
+  Text="FLNativeUI Designer 0.6   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
   SelectItem(selected);ScheduleLive();
  }
  void Commit(){

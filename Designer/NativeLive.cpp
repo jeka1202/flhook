@@ -1,10 +1,11 @@
-// FLNativeUI Live v0.5. Independent native UI experiment, no network
+// FLNativeUI Live v0.6. Independent native UI experiment, no network
 // or wallet actions. Verified static addresses for one supplied PE32 build.
 // All calls occur at the ordinary UI tick, outside the engine's list walk.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdint.h>
 #include "Layout.h"
+#include "CargoUI.h"
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -29,7 +30,14 @@ static live::Layout current,incoming;
 static unsigned char bytes[live::MaxBytes];
 static wchar_t filePath[MAX_PATH];
 static DWORD lastRead=0;
-static int pending=-1,page=0;
+static int pending=-1,page=0,lastAction=0;
+static DWORD lastClick=0;
+static cargo::Display display;
+static bool Demo(){return current.header.magic==0x36554c46;}
+static const wchar_t* Caption(int i){return Demo()?display.captions[i]:current.items[i].text[page];}
+static void Prepare(){
+    if(Demo()){page=display.state.source;display.draw(current);}
+}
 static bool rejected=false;
 static bool ReadLayout(){
     HANDLE f=CreateFileW(filePath,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -84,7 +92,10 @@ static int __fastcall RootEvent(void* self,void*,int op,unsigned sender,unsigned
     if(self==root&&sender&&(op==0x1a||op==0x26)){
         for(int i=0;i<current.header.count;i++)if(sender==reinterpret_cast<unsigned>(nodes[i].frame)||sender==reinterpret_cast<unsigned>(nodes[i].inner)){
             int action=current.items[i].box.action;
-            if(action)pending=action-1;
+            DWORD now=GetTickCount();
+            if(action&&pending<0&&(action!=lastAction||now-lastClick>=190)){
+                pending=action;lastClick=now;lastAction=action;
+            }
             return 1;
         }
     }
@@ -154,6 +165,7 @@ static bool Open(){
     root=fn<CreateFn>(0x59db20)(rootName,"StaticControl",nullptr,nullptr);
     if(!Is(root,STATIC_VT,nullptr)||Find(rootName)!=root){Reset();return false;}
     Show(root,false);
+    Prepare();
     auto fit=live::Bounds(current);
     Vec pos={0,0,-1.7f},zero={0,0,0};
     fn<InitStatic>(0x588540)(root,SkinPath(fit.kind),
@@ -167,7 +179,7 @@ static bool Open(){
         sprintf_s(n.buttonId,"FLV_B_%03d",i);sprintf_s(n.labelId,"FLV_T_%03d",i);
         const float cx=(b.x+b.w*.5f-400)*unit,cy=(300-b.y-b.h*.5f)*unit;
         bool panel=live::Panel(b.kind);
-        bool visible=b.kind!=9||part.text[page][0]!=0;
+        bool visible=b.kind!=9||Caption(i)[0]!=0;
         if(b.kind&&(!panel||fit.index!=i||b.kind==6)){
             int inset=panel&&fit.index==i?10:0;
             if(b.w<=2*inset||b.h<=2*inset)inset=0;
@@ -185,7 +197,7 @@ static bool Open(){
         }
         if(b.w>=14&&b.h>=12){
             float top=panel?(300-b.y-10)*unit:cy+.012f;
-            n.caption=AddText(n.labelId,part.text[page],(b.x-400)*unit,top,b.w*unit);
+            n.caption=AddText(n.labelId,Caption(i),(b.x-400)*unit,top,b.w*unit);
             if(!n.caption)return false;
         }
     }
@@ -203,13 +215,14 @@ static bool Open(){
 }
 static bool UpdateLabels(){
     if(!OwnRoot())return false;
+    Prepare();
     for(int i=0;i<current.header.count;i++){
         Node& n=nodes[i];
         if(current.items[i].box.kind==9){
             if(!Is(n.frame,BUTTON_VT,root))return false;
-            Show(n.frame,current.items[i].text[page][0]!=0);
+            Show(n.frame,Caption(i)[0]!=0);
         }
-        if(n.caption&&!SetText(n.caption,current.items[i].text[page]))return false;
+        if(n.caption&&!SetText(n.caption,Caption(i)))return false;
     }
     return true;
 }
@@ -237,7 +250,10 @@ static void Probe(){
     }
     if(pressed&&root){Close();return;}
     if(root&&pending>=0){
-        page=pending;pending=-1;
+        const int action=pending;pending=-1;
+        if(Demo()){
+            if(Foreground())display.state.press(action,(GetAsyncKeyState(VK_SHIFT)&0x8000)?10:1);
+        }else page=action-1;
         if(page>=current.header.pages||!UpdateLabels()){Fail();return;}
     }
     DWORD now=GetTickCount();
@@ -251,6 +267,7 @@ static void Probe(){
     if(root&&!memcmp(&current,&incoming,sizeof current))return;
     bool refresh=root&&live::SameGeometry(current,incoming);
     if(root&&!refresh)Close();
+    if(!root||!Demo()||incoming.header.magic!=current.header.magic)display.state=cargo::Store{};
     current=incoming;page=current.header.page;pending=-1;
     if(refresh){
         if(!UpdateLabels()){Fail();return;}
@@ -311,7 +328,7 @@ static bool Init(){
         Log("Unsupported or modified executable; no patch.");return false;
     }
     installed=Patch(TICK,reinterpret_cast<uintptr_t>(&Frame));
-    Log(installed?"Live 0.5 loaded. F11.":"UI tick call site occupied or unpatchable; no probe.");
+    Log(installed?"Live 0.6 loaded. F11.":"UI tick call site occupied or unpatchable; no probe.");
     return installed;
 }
 }

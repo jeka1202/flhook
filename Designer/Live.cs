@@ -55,6 +55,12 @@ partial class Editor {
   var field=store!=null?space:fields.FirstOrDefault(t=>selected!=null&&(selected==t||t.Name==selected.Space))??fields.FirstOrDefault();
   var loc=store!=null?places:p.Items.Where(t=>field!=null&&t.Space==field.Name&&t.Location()&&p.Shown(t)).OrderBy(t=>t.Role).ThenBy(t=>p.Box(t).Y).ToList();
   if(loc.Count>MaxPages)throw new Exception("В Live помещается до 16 источников.");
+  bool game=p.Description=="StorageDemo06"&&store==null&&loc.Count==4&&loc[0].Role==LinkRole.Pilot&&loc[1].Role==LinkRole.Storage&&loc[2].Role==LinkRole.Container&&loc[3].Role==LinkRole.Container;
+  var actions=new Dictionary<string,int>{{"ComboBox1",20},{"Button4",21},{"ProgressBar1",22},{"QuickSource",23},{"Minus",24},{"Plus",25},{"Max",26},{"PrevRow",27},{"NextRow",28},{"Qty",29},{"Feedback",30},{"PageRange",31},{"One",32}};
+  if(game){
+   int c,h;Slots(field,p.Box(field),out c,out h);
+   game=c==3&&h==9&&actions.Keys.All(name=>p.Find(name)!=null&&p.Shown(p.Find(name)))&&loc.All(x=>x.Name=="PILOT"||x.Name=="Button1"||x.Name=="Button2"||x.Name=="Button3")&&p.Find("ComboBox1").Links==null&&p.Find("QuickSource").Links==null;
+  }
   int pages=Math.Max(1,loc.Count);
   var model=store??(loc.Count==0?null:new Storage(loc.Select(t=>t.Text).ToArray(),loc.FindIndex(t=>t.Role==LinkRole.Pilot),loc.FindIndex(t=>t.Role==LinkRole.Storage)));
   Action<Rectangle,int,int,Func<int,string>> add=(r,k,a,label)=>{
@@ -71,7 +77,7 @@ partial class Editor {
     if(field!=i||model==null){add(r,1,0,j=>i.Name);continue;}
     for(int k=0;k<slots.Length;k++){
      int idx=k;
-     add(slots[k],i.CellStyle==BorderSkin.DoubleLine?8:i.CellStyle==BorderSkin.OccupiedOnly?9:2,0,j=>{
+     add(slots[k],i.CellStyle==BorderSkin.DoubleLine?8:i.CellStyle==BorderSkin.OccupiedOnly?9:2,game?100+k:0,j=>{
       var item=model.ItemsAt(j).ElementAtOrDefault(idx+(j==model.source?model.offset*cols:0));
       return item==null?"":(item==model.chosen?"> ":"")+item.name+" x "+item.qty;
      });
@@ -93,12 +99,12 @@ partial class Editor {
     if(i.Type==Kind.ScrollBar)label="";
     if(store!=null&&i==combo)label=ToName();
     if(i.Type==Kind.ComboBox||i.Role==LinkRole.SourceMenu)label+="  v";
-    add(r,i.Type==Kind.Label?0:i.DoubleBorder&&(i.Type==Kind.Button||i.Type==Kind.ComboBox)?7:1,0,j=>label);
+    add(r,i.Type==Kind.Label?0:i.DoubleBorder&&(i.Type==Kind.Button||i.Type==Kind.ComboBox)?7:1,game&&actions.ContainsKey(i.Name)?actions[i.Name]:0,j=>label);
    }
   }
   if(pieces.Count==0)throw new Exception("Нет видимых элементов.");
   using(var stream=new MemoryStream())using(var w=new BinaryWriter(stream)){
-   w.Write(0x35554c46);w.Write(pieces.Count);w.Write(pages);w.Write(model==null?0:model.source);
+   w.Write(game?0x36554c46:0x35554c46);w.Write(pieces.Count);w.Write(pages);w.Write(model==null?0:model.source);
    foreach(var c in pieces){
     w.Write(c.rect.X);w.Write(c.rect.Y);w.Write(c.rect.Width);w.Write(c.rect.Height);w.Write(c.kind);w.Write(c.action);
     foreach(string str in c.text){

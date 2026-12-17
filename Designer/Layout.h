@@ -13,21 +13,33 @@ constexpr size_t MaxBytes=sizeof(Layout);
 inline bool Decode(Layout& out,const unsigned char* bytes,size_t len){
  if(len<sizeof(Header)||len>MaxBytes)return false;
  Header h;memcpy(&h,bytes,sizeof h);bytes+=sizeof h;
- if((h.magic!=0x34554c46&&h.magic!=0x35554c46)||h.count<1||h.count>Capacity||h.pages<1||h.pages>Pages||h.page<0||h.page>=h.pages)return false;
+ if((h.magic!=0x34554c46&&h.magic!=0x35554c46&&h.magic!=0x36554c46)||h.count<1||h.count>Capacity||h.pages<1||h.pages>Pages||h.page<0||h.page>=h.pages)return false;
  size_t labels=h.pages*Chars*2;
  if(len!=sizeof(Header)+h.count*(sizeof(Box)+labels))return false;
+ bool demo=h.magic==0x36554c46;
+ if(demo&&h.pages!=4)return false;
+ bool seen[127]={};
  out.header=h;
  for(int n=0;n<h.count;n++){
   Part& p=out.items[n];Box& b=p.box;
   memcpy(&b,bytes,sizeof b);bytes+=sizeof b;
   if(b.x<0||b.x>798||b.y<0||b.y>598||b.w<2||b.w>800-b.x||b.h<2||b.h>600-b.y||
-    b.kind<0||b.kind>9||b.action<0||b.action>h.pages||(b.action&&b.kind!=1&&b.kind!=7))return false;
+    b.kind<0||b.kind>9||b.action<0)return false;
+  if(b.action<=h.pages){if(b.action&&b.kind!=1&&b.kind!=7)return false;}
+  else if(!demo)return false;
+  else if(b.action>=100&&b.action<=126){if(b.kind!=2&&b.kind!=8&&b.kind!=9)return false;}
+  else if(b.action<20||b.action>32||(b.kind!=0&&b.kind!=1&&b.kind!=7))return false;
+  if(demo&&b.action){
+   if(seen[b.action])return false;
+   seen[b.action]=true;
+  }
   memcpy(p.text,bytes,labels);bytes+=labels;
   for(int j=0;j<h.pages;j++){
    if(p.text[j][Chars-1])return false;
    for(auto c:p.text[j])if((c&&c<32)||c=='<'||(c>=0xd800&&c<=0xdfff))return false;
   }
  }
+ if(demo)for(int i=1;i<=126;i++)if((i<=4||(i>=20&&i<=32)||i>=100)&&!seen[i])return false;
  return true;
 }
 inline bool SameGeometry(const Layout& a,const Layout& b){
