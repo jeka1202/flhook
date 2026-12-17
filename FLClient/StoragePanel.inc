@@ -71,6 +71,16 @@ static void MenuButton(void* root,unsigned id,const std::wstring& text,bool acti
     BinControl(root,id,binX,BinY(id),binWidth,L"");
     BinControl(root,LabelIndex(id),binX,BinY(id)-9.f,binWidth-4.f,text);
 }
+static void PaintMenu(void* self){
+    MenuButton(self,0,binOpen?L"CLOSE LIST  ^":L"SELECT CONTAINER  v");
+    if(binOpen)for(unsigned i=0;i<5;i++){
+        unsigned n=binPage+i;
+        bool more=i==4;
+        if(more?binNames.size()<=4:n>=binNames.size())continue;
+        std::wstring line=more?L"NEXT PAGE  >":std::wstring(n==storageBin?L">  ":L"")+std::to_wstring(n)+L"   "+BinName(n);
+        MenuButton(self,1+i,line,!more&&n==storageBin);
+    }
+}
 static void PaintBins(void* self,const StockKey& key){
     HideBinControls(self);
     void* left=Read<void*>(self,0x974);
@@ -81,14 +91,7 @@ static void PaintBins(void* self,const StockKey& key){
     }
     std::wstring title=storageBin?std::to_wstring(storageBin)+L" / "+BinName(storageBin):L"STORAGE";
     SetText(Read<void*>(self,0x384),title.c_str());
-    MenuButton(self,0,binOpen?L"CLOSE LIST  ^":L"SELECT CONTAINER  v");
-    if(binOpen)for(unsigned i=0;i<5;i++){
-        unsigned n=binPage+i;
-        bool more=i==4;
-        if(more?binNames.size()<=4:n>=binNames.size())continue;
-        std::wstring line=more?L"NEXT PAGE  >":std::wstring(n==storageBin?L">  ":L"")+std::to_wstring(n)+L"   "+BinName(n);
-        MenuButton(self,1+i,line,!more&&n==storageBin);
-    }
+    PaintMenu(self);
     if(key.Valid()&&spaceArch==key.arch&&unitMilli>=0&&freeMilli>=0){
         long long total=unitMilli*transferAmount;
         long long after=freeMilli+(transferDeposit?total:-total);

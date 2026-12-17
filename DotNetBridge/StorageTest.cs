@@ -26,6 +26,12 @@ class StorageTest {
             try{store.Prepare(x);throw new Exception("Overdraw");}catch(InvalidOperationException){}
         }
         for(int i=0;i<12;i++)Check(store.Quantity(Warehouse.Compartment(owner,i),1,2)==3+i);
+        string source=Warehouse.Compartment(owner,4);
+        var sale=new WarehouseSale{Owner=source,Character="Test",BaseName="Base",Nickname="water",BaseId=1,SystemId=3,ArchetypeId=2,Count=2,BeforeCash=0,AfterCash=10};
+        string ticket=store.PrepareSale(sale);
+        Check(store.HasPending(source));
+        store.CompleteSale(source,ticket);
+        Check(store.Quantity(source,1,2)==5&&store.Quantity(owner,1,2)==3&&!store.HasPending(source));
         Console.WriteLine("PASS storage isolation and transfers");
     }
 }

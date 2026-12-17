@@ -546,23 +546,24 @@ public sealed class Warehouse : Plugin {
         double price=Math.Floor(raw*sellFactors[cat]);
         return price>=1&&price<=Int32.MaxValue?(int)price:0;
     }
-    private string DirectSale(Player p,string owner,uint arch,int n,int quote){
+    private string DirectSale(Player p,string owner,uint arch,int n,int quote,int bin){
+        string source=Compartment(owner,bin);
         if(!directSell||!Industry.Available||AnyPending(owner))throw new InvalidOperationException("Direct sale unavailable or pending operation");
         AbandonPurchase(p.Id,"direct sale");
         string name;uint sys,b=Docked(p,out name,out sys);
         int cat=Category(arch),price=SellPrice(b,arch);
         if(cat<0||price<=0||price!=quote||n<1||n>maximum)throw new InvalidOperationException("Sale price or policy changed");
-        if(store.Quantity(owner,b,arch)<n)throw new InvalidOperationException("Not enough warehouse stock");
+        if(store.Quantity(source,b,arch)<n)throw new InvalidOperationException("Not enough warehouse stock");
         long proceeds=(long)price*n;int before=p.Cash;
         if(before<0||proceeds<=0||proceeds>Int32.MaxValue-(long)before)throw new InvalidOperationException("Character cash limit");
         int after=checked(before+(int)proceeds);string character=p.Name,path=SavePath(p),tx=null;
         if(!busy.Add(owner))throw new InvalidOperationException("Operation active");
         try{
             ConfirmMoney(p,owner,character,b,path,before);
-            tx=store.PrepareSale(new WarehouseSale{Owner=owner,Character=character,BaseName=name,BaseId=b,SystemId=sys,ArchetypeId=arch,Nickname=Label(arch),Count=n,Category=cat,BeforeCash=before,AfterCash=after});
+            tx=store.PrepareSale(new WarehouseSale{Owner=source,Character=character,BaseName=name,BaseId=b,SystemId=sys,ArchetypeId=arch,Nickname=Label(arch),Count=n,Category=cat,BeforeCash=before,AfterCash=after});
             p.AddCash((int)proceeds);
             ConfirmMoney(p,owner,character,b,path,after);
-            store.CompleteSale(owner,tx);
+            store.CompleteSale(source,tx);
             Log("Warehouse sale committed "+tx+" "+n+" x "+arch+" credited "+proceeds);
             return "OK Sold "+n+" x "+DisplayName(arch,Label(arch))+" for "+proceeds+" credits";
         }catch(Exception e){
@@ -705,6 +706,15 @@ public sealed class Warehouse : Plugin {
             long now=uiClock.ElapsedMilliseconds,last;
             if(uiLast.TryGetValue(p.Id,out last)&&now-last<100){Frame2(p,req,"ERROR",Enc("Request rate limit"));return;}
             uiLast[p.Id]=now;string owner=WarehouseStore.OwnerKey(p);
+            if((a[1]=="sellpage"||a[1]=="sellquote")&&a.Length==4){
+                var bins=BinNames(owner);int index=IndustryData.Int(a[2],0,bins.Length-1);
+                if(a[1]=="sellpage"){
+                    int page=IndustryData.Int(a[3],1,128);
+                    if(page==1)Frame2(p,req,"BINS",Array.ConvertAll(bins,n=>Enc(n)));
+                    Snapshot2(p,req,owner,"sell",0,page,3,false,index);
+                }else Select2(p,req,owner,"sell",Id(a[3]),false,index,false);
+                return;
+            }
             if((a[1]=="storage8"||a[1]=="storage9")&&a.Length==5){
                 var names=BinNames(owner);int bin=IndustryData.Int(a[2],0,names.Length-1);
                 string side=a[3];
@@ -748,8 +758,8 @@ public sealed class Warehouse : Plugin {
                     string result=DirectPurchase(p,owner,o,n,t.Prices[arch]);
                     Frame2(p,req,result.StartsWith("OK ")?"OK":"ERROR",Enc(result));
                 }else if(t.Mode=="sell"){
-                    if(store.Quantity(owner,b,arch)!=r.Quantity)throw new InvalidOperationException("Quantity changed; refresh");
-                    string result=DirectSale(p,owner,arch,n,t.Prices[arch]);
+                    if(store.Quantity(Compartment(owner,t.Bin),b,arch)!=r.Quantity)throw new InvalidOperationException("Quantity changed; refresh");
+                    string result=DirectSale(p,owner,arch,n,t.Prices[arch],t.Bin);
                     Frame2(p,req,result.StartsWith("OK ")?"OK":"ERROR",Enc(result));
                 }else{
                     long count=t.Mode=="cargo"?Count(p.Cargo,arch):store.Quantity(Compartment(owner,t.Bin),b,arch);
