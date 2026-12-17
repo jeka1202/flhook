@@ -63,10 +63,10 @@ sealed class PanelForm : Form {
         for(int i=0;i<80&&messages.TryDequeue(out var line);i++)log.AppendText(line+Environment.NewLine);
     }
     PanelForm(){
-        Text="FLPilot 0.2   /   Тестовый сервер Freelancer";
-        ClientSize=new Size(990,660);MinimumSize=new Size(880,510);
-        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=7,Padding=new Padding(12)};
-        foreach(int h in new[]{48,48,48,180,48,30,0})grid.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
+        Text="FLPilot 0.3   /   Тестовый сервер Freelancer";
+        ClientSize=new Size(1000,700);MinimumSize=new Size(880,510);
+        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=8,Padding=new Padding(12)};
+        foreach(int h in new[]{48,48,48,48,180,48,30,0})grid.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
         Controls.Add(grid);
         grid.Controls.Add(Row("Сервер",host,"Порт",port,"Пароль",password,"Префикс",prefix,"Пилотов",count));
         var faction=new TextBox{Text="new_player",Width=120};
@@ -76,11 +76,31 @@ sealed class PanelForm : Form {
         var fresh=new CheckBox{Text="Новый профиль",AutoSize=true};
         var config=Row("Фракция",faction,"База",home,"Пакет",package,"Пилот",pilot,fresh);
         grid.Controls.Add(config);
+        var first=new NumericUpDown{Minimum=1,Maximum=99,Value=1,Width=60};
+        var path=new TextBox{Width=330,ReadOnly=true};
+        bool ready=false;
+        void LoadFile(string file){
+            ready=false;path.Text=file;
+            try{
+                var values=StartData.Parse(File.ReadAllBytes(file));
+                faction.Text=values[0];home.Text=values[1];package.Text=values[2];pilot.Text=values[3];
+                StartData.CheckTemplate(file);
+                ready=true;Write("Параметры создания из "+file+"  "+string.Join(" / ",values));
+            }catch(Exception e){Write("Создание отключено. "+e.Message);}
+        }
+        var files=Row("Первый №",first,Btn("Выбрать newcharacter.ini",()=>{
+            using var d=new OpenFileDialog{Filter="newcharacter.ini|newcharacter.ini|INI|*.ini"};
+            if(d.ShowDialog()==DialogResult.OK)LoadFile(d.FileName);
+        }),path);
+        grid.Controls.Add(files);
+        foreach(var field in new[]{faction,home,package,pilot})field.ReadOnly=true;
+        if(StartData.Detect() is string autoPath)LoadFile(autoPath);
+        else Write("Для создания выберите DATA/CHARACTERS/newcharacter.ini сервера. Доступен вход к существующим пилотам.");
         var start=Btn("Подключить",()=>{});
         var stop=Btn("Отключить всех",()=>{});
         stop.Enabled=false;
         void Connected(bool yes){
-            grid.GetControlFromPosition(0,0)!.Enabled=start.Enabled=!yes;stop.Enabled=yes;config.Enabled=!yes;
+            grid.GetControlFromPosition(0,0)!.Enabled=start.Enabled=!yes;stop.Enabled=yes;config.Enabled=files.Enabled=!yes;
         }
         start.Click+=(_,_)=>{
             try{
@@ -91,11 +111,15 @@ sealed class PanelForm : Form {
                 }
                 o.Faction=faction.Text.Trim();o.Base=home.Text.Trim();o.Package=package.Text.Trim();o.Pilot=pilot.Text.Trim();
                 if(new[]{o.Faction,o.Base,o.Package,o.Pilot}.Any(x=>!Regex.IsMatch(x,@"^[a-zA-Z0-9_-]{1,63}$")))throw new ArgumentException("Проверьте стартовые параметры.");
-                int n=(int)count.Value;
+                int n=(int)count.Value,begin=(int)first.Value;
+                if(begin+n>100)throw new ArgumentException("Последний номер должен быть до 99.");
+                o.AllowRegistration=ready;
+                if(ready)StartData.CheckTemplate(path.Text);
+                else Write("Только выбор существующего персонажа. Создание отключено.");
                 manager=new BotManager(o){StaggerSeconds=1.5};
                 manager.Logged+=(b,level,line)=>Write($"[{b?.CharName}] {line}");
                 manager.ChatReceived+=(b,msg)=>Write($"[{b.CharName}] ← {msg.Text}");
-                Connected(true);manager.Post(m=>m.AddBots(1,n));
+                Connected(true);manager.Post(m=>m.AddBots(begin,n));
             }catch(Exception ex){Write(ex.Message);manager?.Dispose();manager=null;Connected(false);}
         };
         stop.Click+=(_,_)=>{manager?.Dispose();manager=null;pilots.Items.Clear();Connected(false);Write("Сеанс завершён.");};
@@ -115,6 +139,9 @@ sealed class PanelForm : Form {
             using var bot=new Bot(2,o);
             if(bot.CharName!="Lab02"||bot.Account!="unit-002"||o.AutoLaunch||o.ChatReplies)return 1;
             try{Settings("localhost",2302,"bad name","unit","");return 2;}catch(ArgumentException){}
+            byte[] ini=System.Text.Encoding.ASCII.GetBytes("[Faction]\nnickname = test\nbase = Li01_10_Base\npackage = starter\npilot = trent\n[Package]\nnickname=starter\n[Pilot]\nnickname=trent");
+            if(StartData.Parse(ini)[1]!="Li01_10_Base")return 3;
+            try{StartData.Parse(ini[..50]);return 4;}catch(InvalidDataException){}
             using var ui=new PanelForm();ui.Show();Application.DoEvents();ui.Close();return 0;
         }
         Application.Run(new PanelForm());return 0;

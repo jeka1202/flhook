@@ -34,4 +34,17 @@ edit('if (respawnAt >= 0 && now >= respawnAt)','''if (State == BotState.Characte
         if (respawnAt >= 0 && now >= respawnAt)''')
 edit('opt.Host, opt.Port, Account);','opt.Host, opt.Port, "***" + Account[^4..]);')
 edit('SelectCharacter(mine);','createAttempted = false;\n            SelectCharacter(mine);')
+edit('public sealed class BotOptions\n{','''public sealed class BotOptions
+{
+    /// <summary>Permit creation only after loading the server profile.</summary>
+    public bool AllowRegistration { get; set; }''')
+edit('        CreateCharacter();','''        if (!opt.AllowRegistration || Characters.Count > 0)
+        {
+            Logged?.Invoke(this, LogLevel.Error, "Нет нужного пилота. Проверьте профиль и newcharacter.ini.");
+            State = BotState.Failed;
+            return;
+        }
+        Logged?.Invoke(this, LogLevel.Info, $"CREATE IDs {FLHash.CreateID(opt.Faction):X8} {FLHash.CreateID(opt.Base):X8} {FLHash.CreateID(opt.Package):X8} {FLHash.CreateID(opt.Pilot):X8}");
+        CreateCharacter();''')
+edit('?? Characters.FirstOrDefault();',';')
 p.write_text(s,encoding='utf-8')
