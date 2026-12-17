@@ -221,7 +221,7 @@ static bool OwnForeground(){
     return pid==GetCurrentProcessId();
 }
 // Shared local NN_Dealer coordinates. Caption and input use the same grid.
-static constexpr float BinY(unsigned id){return id?274.f+30.f*(id-1):424.f;}
+static constexpr float BinY(unsigned id){return 424.f+30.f*id;}
 static int BinHit(int x,int y,int w,int h){
     if(w<=0||h<=0||x<0||y<0||x>=w||y>=h)return -1;
     float dx=(x-w*.5f)*600.f/h, cy=y*600.f/h;
@@ -1441,7 +1441,7 @@ static bool TestNativeTotalRow(){
     return row.label==-1&&row.value==2&&FormatSaleMoney(0)==L"$0";
 }
 static int PairTest(){
-    const int centers[]={396,243,274,304,335,366};
+    const int centers[]={396,427,458,488,519,550};
     for(int i=0;i<=5;i++){
         if(BinHit(405,centers[i],800,600)!=i||BinHit(810,centers[i]*2,1600,1200)!=i||
            BinHit(965,centers[i]*2,1920,1200)!=i)return 0;
@@ -1449,7 +1449,7 @@ static int PairTest(){
     if(BinHit(405,442,800,600)!=-1||BinHit(650,304,800,600)!=-1)return 0;
     for(unsigned i=0;i<6;++i){
         if(LabelIndex(i)<6||LabelIndex(i)>=sizeof(binControls)/sizeof(*binControls))return 0;
-        if(i>1&&BinY(i)-BinY(i-1)<=24.f)return 0;
+        if(i&&BinY(i)-BinY(i-1)<=24.f)return 0;
     }
     if(!ReadBins(Split(L"WH2|id|BINS|U1RPUkFHRQ==|QQ==|Qg==|Qw==|V2F0ZXI="))||binNames[4]!=L"Water")return 0;
     if(!SpaceFrame(Split(L"WH2|id|SPACE|0|123|125000|125000|1000|SmVrYQ=="),123)||pilotName!=L"Jeka"||

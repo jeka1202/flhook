@@ -27,7 +27,7 @@ static void HideBinControls(void* self){
 static constexpr float binWidth=152.f, binX=399.f;
 
 static constexpr unsigned LabelIndex(unsigned id){return id?9+id:6;}
-static_assert(BinY(5)+24.f<BinY(0)&&BinY(0)+12.f<440.f,"Menu must fit above the lower edge");
+static_assert(BinY(5)+12.f<600.f,"Menu must fit above the lower edge");
 // Native WireStaticControl draws a pair of horizontal edges with mask 5.
 // Overlap dark opaque strips inside the border. Create them once per button,
 // before its caption. They share its visibility and are never input targets.
@@ -36,18 +36,17 @@ static void BinBacking(void* root,unsigned id,bool active){
     const unsigned char signature[]={0x8b,0x44,0x24,0x04,0x56,0x6a,0x00,0x51,0x68,0x50,0x5f,0x5e,0};
     if(memcmp(reinterpret_cast<const void*>(0x5a0d60),signature,sizeof(signature)))return;
     Vec center={(binX-182.f)/333.f,(220.f-BinY(id))/333.f,-1.f};
-    for(unsigned j=0;j<16;j++){
+    for(unsigned j=0;j<24;j++){
         char name[32];sprintf_s(name,"WH9_bg%u_%u",id,j);
         void* p=Child(root,name);
         if(!p){
-            Vec half={(binWidth*.5f-1.f)/333.f,(.32f+j*.72f)/333.f,0};
+            Vec half={(binWidth*.5f-1.f)/333.f,(.24f+j*.48f)/333.f,0};
             p=reinterpret_cast<StaticWire>(0x5a0d60)(root,name,center,half,0,0,0,5);
         }
         if(!p||Read<void*>(p,4)!=root)return;
-        WriteUi<unsigned>(p,0x378,active?0xff154563u:0xff0c1732u);
+        WriteUi<unsigned>(p,0x378,active?0xff65451au:0xff30160du);
         WriteUi<unsigned char>(p,0x37c,1);
         ControlOp(p,1,0,0);
-        WriteUi<unsigned char>(p,0x6c,Read<unsigned char>(p,0x6c)&~1u);
     }
 }
 static void BinControl(void* root,unsigned id,float x,float y,float width,const std::wstring& label){
@@ -60,22 +59,21 @@ static void BinControl(void* root,unsigned id,float x,float y,float width,const 
             p=reinterpret_cast<Wire>(0x5a1950)(root,name,nullptr,pos,size,0,0,0,0,0,0);
         }else{
             pos.x-=width/666.f;
-            p=reinterpret_cast<TextFactory>(0x5a0e30)(root,name,"ItemName",pos,nullptr,width/333.f,.045f,1.f,0,1,0,true);
+            p=reinterpret_cast<TextFactory>(0x5a0e30)(root,name,(id==6||id>=10)?"ButtonText":"ItemName",pos,nullptr,width/333.f,.045f,(id==6||id>=10)?1.15f:1.f,0,1,0,true);
         }
     }
     if(!p||Read<void*>(p,4)!=root)return;
     if(id>=6&&!SetText(p,label.c_str()))return;
     ControlOp(p,1,0,0);
-    if(id>=6)WriteUi<unsigned char>(p,0x6c,Read<unsigned char>(p,0x6c)&~1u);
 }
 static void MenuButton(void* root,unsigned id,const std::wstring& text,bool active=false){
     BinBacking(root,id,active);
     BinControl(root,id,binX,BinY(id),binWidth,L"");
     BinControl(root,LabelIndex(id),binX,BinY(id)-9.f,binWidth-4.f,text);
 }
-// Temporarily suppress only the stock central transaction controls.
-static const unsigned detailOffsets[]={0x364,0x368,0x36c,0x370,0x378,0x37c,0x380,
-    0x9a0,0x9a4,0x9a8,0x9ac,0x9b0,0x9b4,0x9b8,0x9bc,0x9c0,0x9c4,0x9c8,0x9cc,0x9d0,0x9d4,0x9d8};
+// Hide the dealer infocard while expanded, including rich text and scroll controls.
+// Restore original visibility on the next frame before native rendering.
+static const unsigned detailOffsets[]={0x398,0x39c,0x3a0,0x4bc};
 struct BinDetail {void* p;unsigned char bits;};
 static BinDetail binDetails[sizeof(detailOffsets)/sizeof(*detailOffsets)]={};
 static void* detailRoot=nullptr;
@@ -90,7 +88,7 @@ static void RestoreBinDetails(void* self){
 }
 static void PaintMenu(void* self){
     if(binOpen){
-        HideTransferWelcome(self);
+
         detailRoot=self;
         for(unsigned i=0;i<sizeof(detailOffsets)/sizeof(*detailOffsets);i++){
             void* p=Read<void*>(self,detailOffsets[i]);
@@ -101,7 +99,7 @@ static void PaintMenu(void* self){
             WriteUi<unsigned char>(p,0x6c,flags&~3u);
         }
     }
-    MenuButton(self,0,binOpen?L"CLOSE LIST  v":L"SELECT CONTAINER  ^");
+    MenuButton(self,0,binOpen?L"CLOSE LIST  ^":L"SELECT CONTAINER  v");
     if(binOpen)for(unsigned i=0;i<5;i++){
         unsigned n=binPage+i;
         bool more=i==4;
@@ -122,7 +120,7 @@ static void PaintBins(void* self,const StockKey& key){
     std::wstring title=storageBin?std::to_wstring(storageBin)+L" / "+BinName(storageBin):L"STORAGE";
     SetText(Read<void*>(self,0x384),title.c_str());
     PaintMenu(self);
-    if(!binOpen&&key.Valid()&&spaceArch==key.arch&&unitMilli>=0&&freeMilli>=0){
+    if(key.Valid()&&spaceArch==key.arch&&unitMilli>=0&&freeMilli>=0){
         long long total=unitMilli*transferAmount;
         long long after=freeMilli+(transferDeposit?total:-total);
         BinControl(self,7,402,353,204,L"Volume   "+VolumeText(unitMilli)+L"  x  "+std::to_wstring(transferAmount)+L"  =  "+VolumeText(total));
