@@ -12,11 +12,41 @@ static std::wstring VolumeText(long long value){
     }
     return text;
 }
-static const char* binControls[]={"WH9_toggle","WH9_b0","WH9_b1","WH9_b2","WH9_b3","WH9_next","WH9_label","WH9_unit","WH9_total","WH9_free"};
+static const char* binControls[]={"WH9_toggle","WH9_b0","WH9_b1","WH9_b2","WH9_b3","WH9_next","WH9_label","WH9_unit","WH9_total","WH9_free","WH9_t0","WH9_t1","WH9_t2","WH9_t3","WH9_more"};
 static void HideBinControls(void* self){
-    for(auto name:binControls){
-        void* p=Child(self,name);
-        if(p)ControlOp(p,1,1,0);
+    void* p=Read<void*>(self,0xc);
+    for(unsigned i=0;p&&i<512&&Read<void*>(p,4)==self;++i){
+        void* next=Read<void*>(p,8);
+        if(!strncmp(reinterpret_cast<const char*>(p)+0x18,"WH9_",4))ControlOp(p,1,1,0);
+        if(next==p)break;
+        p=next;
+    }
+}
+// Button and text origins differ by nine reference pixels vertically.
+// Keep the menu and hit targets on one shared grid, including page navigation.
+static constexpr float binWidth=152.f, binX=399.f;
+static constexpr float BinY(unsigned id){return 412.f+id*28.f;}
+static constexpr unsigned LabelIndex(unsigned id){return id?9+id:6;}
+static_assert(BinY(5)+13.f<580.f,"Menu must fit above the lower edge");
+// Native WireStaticControl draws a pair of horizontal edges with mask 5.
+// Overlap dark opaque strips inside the border. Create them once per button,
+// before its caption. They share its visibility and are never input targets.
+static void BinBacking(void* root,unsigned id,bool active){
+    using StaticWire=void*(__thiscall*)(void*,const char*,const Vec&,const Vec&,unsigned,unsigned,unsigned,unsigned);
+    const unsigned char signature[]={0x8b,0x44,0x24,0x04,0x56,0x6a,0x00,0x51,0x68,0x50,0x5f,0x5e,0};
+    if(memcmp(reinterpret_cast<const void*>(0x5a0d60),signature,sizeof(signature)))return;
+    Vec center={(binX-182.f)/333.f,(220.f-BinY(id))/333.f,-1.f};
+    for(unsigned j=0;j<16;j++){
+        char name[32];sprintf_s(name,"WH9_bg%u_%u",id,j);
+        void* p=Child(root,name);
+        if(!p){
+            Vec half={(binWidth*.5f-1.f)/333.f,(.32f+j*.72f)/333.f,0};
+            p=reinterpret_cast<StaticWire>(0x5a0d60)(root,name,center,half,0,0,0,5);
+        }
+        if(!p||Read<void*>(p,4)!=root)return;
+        WriteUi<unsigned>(p,0x378,active?0xff154563u:0xff0c1732u);
+        WriteUi<unsigned char>(p,0x37c,1);
+        ControlOp(p,1,0,0);
     }
 }
 static void BinControl(void* root,unsigned id,float x,float y,float width,const std::wstring& label){
@@ -25,7 +55,7 @@ static void BinControl(void* root,unsigned id,float x,float y,float width,const 
     if(!p){
         if(id<6){
             using Wire=void*(__thiscall*)(void*,const char*,const char*,const Vec&,const Vec&,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
-            Vec size={width/666.f,(id==0?14.f:17.f)/333.f,0};
+            Vec size={width/666.f,12.f/333.f,0};
             p=reinterpret_cast<Wire>(0x5a1950)(root,name,nullptr,pos,size,0,0,0,0,0,0);
         }else{
             pos.x-=width/666.f;
@@ -35,6 +65,11 @@ static void BinControl(void* root,unsigned id,float x,float y,float width,const 
     if(!p||Read<void*>(p,4)!=root)return;
     if(id>=6&&!SetText(p,label.c_str()))return;
     ControlOp(p,1,0,0);
+}
+static void MenuButton(void* root,unsigned id,const std::wstring& text,bool active=false){
+    BinBacking(root,id,active);
+    BinControl(root,id,binX,BinY(id),binWidth,L"");
+    BinControl(root,LabelIndex(id),binX,BinY(id)-9.f,binWidth-4.f,text);
 }
 static void PaintBins(void* self,const StockKey& key){
     HideBinControls(self);
@@ -46,15 +81,13 @@ static void PaintBins(void* self,const StockKey& key){
     }
     std::wstring title=storageBin?std::to_wstring(storageBin)+L" / "+BinName(storageBin):L"STORAGE";
     SetText(Read<void*>(self,0x384),title.c_str());
-    BinControl(self,0,402,406,166,L"");
-    BinControl(self,6,402,410,162,binOpen?L"CLOSE LIST   ^":L"SELECT CONTAINER   v");
+    MenuButton(self,0,binOpen?L"CLOSE LIST  ^":L"SELECT CONTAINER  v");
     if(binOpen)for(unsigned i=0;i<5;i++){
         unsigned n=binPage+i;
         bool more=i==4;
         if(more?binNames.size()<=4:n>=binNames.size())continue;
         std::wstring line=more?L"NEXT PAGE  >":std::wstring(n==storageBin?L">  ":L"")+std::to_wstring(n)+L"   "+BinName(n);
-        BinControl(self,1+i,642,212.f+i*39.5f,196,L"");
-        UiText(self,0x424+i*4,line.c_str());UiVisible(self,0x424+i*4,true);
+        MenuButton(self,1+i,line,!more&&n==storageBin);
     }
     if(key.Valid()&&spaceArch==key.arch&&unitMilli>=0&&freeMilli>=0){
         long long total=unitMilli*transferAmount;

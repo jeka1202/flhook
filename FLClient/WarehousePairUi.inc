@@ -1201,7 +1201,7 @@ static void PaintTransfer(void* self){
     // the visible right-side warehouse rows using its shared row routine.
     unsigned total=stockView.ready&&stockView.base==*reinterpret_cast<const unsigned*>(0x66873c)?
         (unsigned)stockView.loaded.size():0;
-    if(binOpen)total=0;
+
     transferScroll=(std::min)(transferScroll,total>5?total-5:0);
     unsigned selectedIndex=0xffffffffu;
     for(unsigned i=transferScroll;i<total&&i<transferScroll+5;++i){
@@ -1287,7 +1287,7 @@ static bool TransferEvent(void* self,int op,unsigned sender,unsigned value,int* 
         if(!sale&&sender){
             for(unsigned i=0;i<6;i++){
                 if(sender!=(unsigned)Child(self,binControls[i])&&
-                   !(binOpen&&i&&sender==(unsigned)Read<void*>(self,0x424+(i-1)*4)))continue;
+                   sender!=(unsigned)Child(self,binControls[LabelIndex(i)]))continue;
                 if(busyRequest&&actionRequest||uncertain)return true;
                 static ULONGLONG last=0;auto tick=GetTickCount64();
                 if(tick-last<180)return true;
@@ -1376,6 +1376,10 @@ static bool TestNativeTotalRow(){
     return row.label==-1&&row.value==2&&FormatSaleMoney(0)==L"$0";
 }
 static int PairTest(){
+    for(unsigned i=0;i<6;++i){
+        if(LabelIndex(i)<6||LabelIndex(i)>=sizeof(binControls)/sizeof(*binControls))return 0;
+        if(i&&BinY(i)-BinY(i-1)<=24.f)return 0;
+    }
     if(!ReadBins(Split(L"WH2|id|BINS|U1RPUkFHRQ==|QQ==|Qg==|Qw==|V2F0ZXI="))||binNames[4]!=L"Water")return 0;
     if(!SpaceFrame(Split(L"WH2|id|SPACE|0|123|125000|125000|1000|SmVrYQ=="),123)||pilotName!=L"Jeka"||
        SpaceFrame(Split(L"WH2|id|SPACE|3|123|125000|125000|1000|SmVrYQ=="),123)||
