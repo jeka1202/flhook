@@ -6,25 +6,32 @@ namespace live {
 constexpr int Capacity=96,Pages=16,Chars=64;
 struct Box {int x,y,w,h,kind,action;};
 struct Header {int magic,count,pages,page;};
-struct Part {Box box; wchar_t text[Pages][Chars];};
+struct Part {Box box;int model; wchar_t text[Pages][Chars];};
 struct Layout {Header header; Part items[Capacity];};
 static_assert(sizeof(Header)==16&&sizeof(Box)==24&&sizeof(wchar_t)==2,"wire ABI");
 constexpr size_t MaxBytes=sizeof(Layout);
 inline bool Decode(Layout& out,const unsigned char* bytes,size_t len){
  if(len<sizeof(Header)||len>MaxBytes)return false;
  Header h;memcpy(&h,bytes,sizeof h);bytes+=sizeof h;
- if((h.magic!=0x34554c46&&h.magic!=0x35554c46&&h.magic!=0x36554c46)||h.count<1||h.count>Capacity||h.pages<1||h.pages>Pages||h.page<0||h.page>=h.pages)return false;
+ if((h.magic!=0x34554c46&&h.magic!=0x35554c46&&h.magic!=0x36554c46&&h.magic!=0x37554c46&&h.magic!=0x37554c50)||h.count<1||h.count>Capacity||h.pages<1||h.pages>Pages||h.page<0||h.page>=h.pages)return false;
  size_t labels=h.pages*Chars*2;
  if(len!=sizeof(Header)+h.count*(sizeof(Box)+labels))return false;
- bool demo=h.magic==0x36554c46;
+ bool demo=h.magic==0x36554c46||h.magic==0x37554c46;
  if(demo&&h.pages!=4)return false;
  bool seen[127]={};
  out.header=h;
  for(int n=0;n<h.count;n++){
   Part& p=out.items[n];Box& b=p.box;
   memcpy(&b,bytes,sizeof b);bytes+=sizeof b;
+  if(b.kind<0||b.kind>0x1f0a)return false;
+  p.model=b.kind>>8;b.kind&=255;
+  if(p.model){
+   if(h.magic!=0x37554c46&&h.magic!=0x37554c50)return false;
+   if(p.model<=12?(b.kind<3||b.kind>6):(b.kind==0||(b.kind>=3&&b.kind<=6)))return false;
+  }
+  if(b.kind==10&&(!p.model||b.action))return false;
   if(b.x<0||b.x>798||b.y<0||b.y>598||b.w<2||b.w>800-b.x||b.h<2||b.h>600-b.y||
-    b.kind<0||b.kind>9||b.action<0)return false;
+    b.kind<0||b.kind>10||b.action<0)return false;
   if(b.action<=h.pages){if(b.action&&b.kind!=1&&b.kind!=7)return false;}
   else if(!demo)return false;
   else if(b.action>=100&&b.action<=126){if(b.kind!=2&&b.kind!=8&&b.kind!=9)return false;}
@@ -44,7 +51,7 @@ inline bool Decode(Layout& out,const unsigned char* bytes,size_t len){
 }
 inline bool SameGeometry(const Layout& a,const Layout& b){
  if(a.header.count!=b.header.count)return false;
- for(int n=0;n<a.header.count;n++)if(memcmp(&a.items[n].box,&b.items[n].box,sizeof(Box)))return false;
+ for(int n=0;n<a.header.count;n++)if(a.items[n].model!=b.items[n].model||memcmp(&a.items[n].box,&b.items[n].box,sizeof(Box)))return false;
  return true;
 }
 }

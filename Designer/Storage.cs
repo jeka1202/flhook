@@ -149,7 +149,7 @@ partial class Editor {
    if(r.IsEmpty)return;
    g.FillRectangle(Brushes.MidnightBlue,r);g.DrawRectangle(active?Pens.Gold:Pens.LightBlue,r);
    if((i==space?i.CellStyle==BorderSkin.DoubleLine:i.DoubleBorder)&&r.Width>10&&r.Height>10)g.DrawRectangle(Pens.CadetBlue,r.X+3,r.Y+3,r.Width-6,r.Height-6);
-   Caption(g,i,t,r,active?Brushes.Gold:Brushes.LightBlue);
+   PaintArt(g,i,r);Caption(g,i,t,r,active?Brushes.Gold:Brushes.LightBlue);
   };
   for(int n=0;n<places.Count;n++)box(places[n],Place(n),places[n].Text,store.source==n);
   foreach(var menu in menus)box(menu,Rect(menu),menu.Text+" ▼",false);

@@ -133,7 +133,7 @@ partial class Editor:Form {
   view.Controls.Add(canvas);
   Controls.Add(view);Controls.Add(left);Controls.Add(right);Controls.Add(bar);
   var status=new StatusStrip();status.Items.Add(info);Controls.Add(status);
-  Btn("Рамки",SetupSkins);Btn("Привязки",BindSelected);Btn("Склад",LoadStorage);Btn("Новый",()=>Replace(new Project(),""));Btn("Банк",()=>Replace(Project.Bank(),""));
+  Btn("Графика",Gallery);Btn("Тема",ApplyTheme);Btn("Рамки",SetupSkins);Btn("Привязки",BindSelected);Btn("Склад",LoadStorage);Btn("Новый",()=>Replace(new Project(),""));Btn("Банк",()=>Replace(Project.Bank(),""));
   Btn("Открыть",OpenFile);Btn("Сохранить",()=>Write(false));Btn("Копия файла",()=>Write(true));
   Btn("↶",()=>History(undo,redo));Btn("↷",()=>History(redo,undo));Btn("Дубль",Duplicate);Btn("Удалить",Remove);
   Btn("↑",()=>Layer(1));Btn("↓",()=>Layer(-1));
@@ -164,6 +164,7 @@ partial class Editor:Form {
   };
   FormClosing+=(s,e)=>{e.Cancel=!Discard();};
   Shown+=delegate{ScaleView();};
+  FormClosed+=delegate{ClearArt();};
   LiveInit(status);ResetProject(p,"");LoadStorage();
  }
  void LoadStorage(){
@@ -193,7 +194,7 @@ partial class Editor:Form {
   var map=p.Items.ToDictionary(i=>i.Name,i=>new TreeNode(i.Name){Tag=i,Name=i.Name});
   foreach(var i in p.Items)(String.IsNullOrEmpty(i.Parent)?tree.Nodes:map[i.Parent].Nodes).Add(map[i.Name]);
   tree.ExpandAll();tree.EndUpdate();busy=false;
-  Text="FLNativeUI Designer 0.6   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
+  Text="FLNativeUI Designer 0.7   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
   SelectItem(selected);ScheduleLive();
  }
  void Commit(){
@@ -313,12 +314,12 @@ partial class Editor:Form {
       g.FillRectangle(fill,r);g.DrawRectangle(edge,x,y,w-1,h-1);
       int slotColumns,lines;
       foreach(var slot in Slots(i,r,out slotColumns,out lines)){
-       g.DrawRectangle(edge,slot.X,slot.Y,slot.Width-1,slot.Height-1);
+       PaintArt(g,i,slot);g.DrawRectangle(edge,slot.X,slot.Y,slot.Width-1,slot.Height-1);
        if(i.CellStyle==BorderSkin.DoubleLine&&slot.Width>10&&slot.Height>10)g.DrawRectangle(pen,slot.X+3,slot.Y+3,slot.Width-7,slot.Height-7);
       }
       Caption(g,i,"ASSET SPACE  /  "+slotColumns+" × "+lines,r,b);break;
      case Kind.Panel:case Kind.Window:
-      Skin(g,r,i.WindowStyle,i.Opacity);
+      Skin(g,r,i.WindowStyle,i.Opacity);PaintArt(g,i,r);
       Caption(g,i,i.Text,new Rectangle(x,y+8,w,26),b);break;
      case Kind.Separator:g.DrawLine(pen,x,m,u,m);break;
      case Kind.Slider:case Kind.ProgressBar:
@@ -343,6 +344,7 @@ partial class Editor:Form {
      default:
       g.FillRectangle(fill,r);g.DrawRectangle(pen,x,y,w-1,h-1);
       if(i.DoubleBorder&&(i.Type==Kind.Button||i.Type==Kind.ComboBox)&&w>10&&h>10)g.DrawRectangle(edge,x+3,y+3,w-7,h-7);
+      PaintArt(g,i,r);
       string t=i.Text;
       if(i.Type==Kind.AssetSlot){g.DrawRectangle(pen,x+3,y+2,Math.Max(1,h-5),Math.Max(1,h-5));Caption(g,i,"S",new Rectangle(x,y,h,h),b);}
       if(i.Type==Kind.ComboBox)t+="   ▼";
@@ -379,6 +381,7 @@ partial class Editor:Form {
    bool refused=false;
    try{Variant(new byte[31896],true);}catch(InvalidDataException){refused=true;}
    Check(refused);
+   e.TestGallery();
    string layout=e.p.Save();AtomicLive("FLNativeUI.live",e.Snapshot());AtomicLive("FLNativeUI.live",e.Snapshot());e.preview.Checked=true;
    Check(e.store!=null&&e.columns==3&&e.store.Used==35);
    e.StorageClick(new Point(70,160));Check(e.store.source==1&&e.store.target==0);

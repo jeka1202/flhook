@@ -9,13 +9,15 @@ static live::Layout layout;
 static unsigned char data[live::MaxBytes+1];
 int main(){
  FILE* f=nullptr;assert(!fopen_s(&f,"FLNativeUI.live","rb"));auto n=fread(data,1,sizeof data,f);fclose(f);
- assert(live::Decode(layout,data,n));assert(layout.header.pages==4&&layout.header.magic==0x36554c46);
+ assert(live::Decode(layout,data,n));assert(layout.header.pages==4&&layout.header.magic==0x37554c46);
  auto fit=live::Bounds(layout);
  assert(fit.index==0&&fit.sx>1.20f&&fit.sx<1.22f&&fit.sy>2.19f&&fit.sy<2.21f&&fit.dx==0&&fit.dy<0);
  for(int kind=3;kind<=6;++kind){
   data[32]=(unsigned char)kind;
   assert(live::Decode(layout,data,n)&&live::Bounds(layout).kind==kind);
  }
+ data[33]=12;assert(live::Decode(layout,data,n)&&layout.items[0].model==12);
+ data[33]=13;assert(!live::Decode(layout,data,n));data[33]=0;
  data[32]=3;assert(live::Decode(layout,data,n));
  int sources=0,slots=0;
  for(int i=0;i<layout.header.count;i++){
@@ -38,6 +40,12 @@ int main(){
   auto save=data[pos];data[pos]=255;assert(!live::Decode(layout,data,n));data[pos]=save;
  }
  assert(live::Decode(layout,data,n));
+ assert(!fopen_s(&f,"StorageGraphic.live","rb"));n=fread(data,1,sizeof data,f);fclose(f);
+ assert(live::Decode(layout,data,n));
+ int graphical=0;
+ for(int i=0;i<layout.header.count;++i)if(layout.items[i].model)++graphical;
+ assert(graphical>=6);
+ puts("PASS: themed storage, model bindings and rejected invalid frame");
  HMODULE h=LoadLibraryW(L".\\FLNativeUILive.dll");assert(h);
  auto status=reinterpret_cast<LONG(__cdecl*)()>(GetProcAddress(h,"FLNativeUIStatus"));
  assert(status&&status()==-1);FreeLibrary(h);

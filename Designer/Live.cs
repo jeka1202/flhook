@@ -20,6 +20,7 @@ partial class Editor {
     if(d.ShowDialog()!=DialogResult.OK){liveToggle.Checked=false;return;}
     liveFile=Path.Combine(Path.GetDirectoryName(d.FileName),"FLNativeUI.live");
    }
+   if(textures.Count==0)try{ReadArt(Path.Combine(Path.GetDirectoryName(liveFile),"Freelancer.exe"));}catch(IOException){}
    Publish();
   };
   debounce.Tick+=delegate{debounce.Stop();Publish();};
@@ -63,12 +64,14 @@ partial class Editor {
   }
   int pages=Math.Max(1,loc.Count);
   var model=store??(loc.Count==0?null:new Storage(loc.Select(t=>t.Text).ToArray(),loc.FindIndex(t=>t.Role==LinkRole.Pilot),loc.FindIndex(t=>t.Role==LinkRole.Storage)));
+  int modelId=0;
   Action<Rectangle,int,int,Func<int,string>> add=(r,k,a,label)=>{
    if(r.Width<2||r.Height<2||r.X<0||r.Y<0||r.Right>800||r.Bottom>600)return;
    if(pieces.Count>=MaxControls)throw new Exception("В Live помещается до 96 элементов с учётом ячеек. Уменьшите сетку.");
-   pieces.Add(new Piece{rect=r,kind=k,action=a,text=Enumerable.Range(0,pages).Select(label).ToArray()});
+   pieces.Add(new Piece{rect=r,kind=k+256*modelId,action=a,text=Enumerable.Range(0,pages).Select(label).ToArray()});
   };
   foreach(var i in p.Items.Where(t=>p.Shown(t))){
+   modelId=Model(i);
    var r=p.Box(i);int n=loc.IndexOf(i);
    if(n>=0&&store!=null)r=Place(n);
    string label=i.Text;
@@ -99,12 +102,12 @@ partial class Editor {
     if(i.Type==Kind.ScrollBar)label="";
     if(store!=null&&i==combo)label=ToName();
     if(i.Type==Kind.ComboBox||i.Role==LinkRole.SourceMenu)label+="  v";
-    add(r,i.Type==Kind.Label?0:i.DoubleBorder&&(i.Type==Kind.Button||i.Type==Kind.ComboBox)?7:1,game&&actions.ContainsKey(i.Name)?actions[i.Name]:0,j=>label);
+    add(r,i.Type==Kind.Icon&&modelId!=0?10:i.Type==Kind.Label?0:i.DoubleBorder&&(i.Type==Kind.Button||i.Type==Kind.ComboBox)?7:1,game&&actions.ContainsKey(i.Name)?actions[i.Name]:0,j=>label);
    }
   }
   if(pieces.Count==0)throw new Exception("Нет видимых элементов.");
   using(var stream=new MemoryStream())using(var w=new BinaryWriter(stream)){
-   w.Write(game?0x36554c46:0x35554c46);w.Write(pieces.Count);w.Write(pages);w.Write(model==null?0:model.source);
+   w.Write(game?0x37554c46:0x37554c50);w.Write(pieces.Count);w.Write(pages);w.Write(model==null?0:model.source);
    foreach(var c in pieces){
     w.Write(c.rect.X);w.Write(c.rect.Y);w.Write(c.rect.Width);w.Write(c.rect.Height);w.Write(c.kind);w.Write(c.action);
     foreach(string str in c.text){

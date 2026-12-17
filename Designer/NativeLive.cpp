@@ -1,4 +1,4 @@
-// FLNativeUI Live v0.6. Independent native UI experiment, no network
+// FLNativeUI Live v0.7. Independent native UI experiment, no network
 // or wallet actions. Verified static addresses for one supplied PE32 build.
 // All calls occur at the ordinary UI tick, outside the engine's list walk.
 #define WIN32_LEAN_AND_MEAN
@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "Layout.h"
 #include "CargoUI.h"
+#include "Models.h"
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -33,7 +34,7 @@ static DWORD lastRead=0;
 static int pending=-1,page=0,lastAction=0;
 static DWORD lastClick=0;
 static cargo::Display display;
-static bool Demo(){return current.header.magic==0x36554c46;}
+static bool Demo(){return current.header.magic==0x36554c46||current.header.magic==0x37554c46;}
 static const wchar_t* Caption(int i){return Demo()?display.captions[i]:current.items[i].text[page];}
 static void Prepare(){
     if(Demo()){page=display.state.source;display.draw(current);}
@@ -160,6 +161,28 @@ static const char* SkinPath(int kind){
     }
     return "Interface\\NeuroNet\\errorexplanation.cmp";
 }
+// Freelancer factory signatures cross-checked with TheStarport/FLUF,
+// modules/FLUF.UI/Include/Vanilla/AbstractVanillaInterface.hpp.
+using GraphicButton=void*(__thiscall*)(void*,const char*,const char*,const char*,const char*,const char*,const Vec&,const char*,const Vec&,bool,bool,bool,bool,unsigned,unsigned,unsigned);
+using GraphicStatic=void*(__thiscall*)(void*,const char*,const char*,const Vec&,const char*,const Vec&,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,const Vec&);
+static const char* Available(int id){
+    if(id<1||id>31)return nullptr;
+    wchar_t path[MAX_PATH],relative[112];
+    if(!MultiByteToWideChar(CP_ACP,0,modelNames[id],-1,relative,112))return nullptr;
+    wcscpy_s(path,filePath);
+    wchar_t* tail=wcsrchr(path,L'\\');
+    if(!tail||tail-path+wcslen(relative)+12>=MAX_PATH)return nullptr;
+    tail[1]=0;wcscat_s(path,L"..\\DATA\\");wcscat_s(path,relative);
+    HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(f==INVALID_HANDLE_VALUE)return nullptr;
+    DWORD got=0;char head[56]={};
+    bool valid=ReadFile(f,head,sizeof head,&got,nullptr)&&got==sizeof head&&!memcmp(head,"UTF ",4);
+    CloseHandle(f);
+    return valid?modelNames[id]:nullptr;
+}
+static bool Child(void* control){
+    return control&&field<void*>(control,4)==root&&field<uintptr_t>(control,0)!=0;
+}
 static bool Open(){
     if(Find(rootName))return false;
     root=fn<CreateFn>(0x59db20)(rootName,"StaticControl",nullptr,nullptr);
@@ -168,7 +191,14 @@ static bool Open(){
     Prepare();
     auto fit=live::Bounds(current);
     Vec pos={0,0,-1.7f},zero={0,0,0};
-    fn<InitStatic>(0x588540)(root,SkinPath(fit.kind),
+    int background=0;
+    for(int j=0;j<current.header.count;j++)if(live::Panel(current.items[j].box.kind)){
+        background=current.items[j].model;break;
+    }
+    const char* mesh=Available(background);
+    if(background&&!mesh)Log("Window resource missing, using default.");
+    if(mesh){Log(mesh);if(background!=1){fit.sx=1;fit.sy=1;}}
+    fn<InitStatic>(0x588540)(root,mesh?mesh:SkinPath(fit.kind),
         pos,nullptr,zero,0,0,0,1,0,0,1,0,0,0,zero);
     fn<PosFn>(0x5896b0)(root,zero);
     // Coordinate scale estimated from the independent F11 probe at 800x600.
@@ -184,8 +214,18 @@ static bool Open(){
             int inset=panel&&fit.index==i?10:0;
             if(b.w<=2*inset||b.h<=2*inset)inset=0;
             Vec center={cx,cy,-1.f},half={(b.w*.5f-inset)*unit,(b.h*.5f-inset)*unit,0};
-            n.frame=fn<ButtonFn>(0x5a1950)(root,n.buttonId,nullptr,center,half,0,0,0,0,0,0);
-            if(!Is(n.frame,BUTTON_VT,root))return false;
+            auto graphic=panel?nullptr:Available(part.model);
+            if(graphic){
+                if(b.kind==10){
+                    n.frame=fn<GraphicStatic>(0x5a0db0)(root,n.buttonId,graphic,center,nullptr,zero,0,0,0,1,0,0,1,0,0,0,zero);
+                }else{
+                    n.frame=fn<GraphicButton>(0x5a0c90)(root,n.buttonId,graphic,nullptr,"ui_select_item",nullptr,center,nullptr,half,false,false,false,false,0,0,0);
+                }
+                if(n.frame&&!Child(n.frame))return false;
+                if(!n.frame)Log("Mesh control unavailable, switching to wire.");
+            }
+            if(!n.frame)n.frame=fn<ButtonFn>(0x5a1950)(root,n.buttonId,nullptr,center,half,0,0,0,0,0,0);
+            if(!Child(n.frame))return false;
             Show(n.frame,visible);
             if((b.kind==7||b.kind==8||(panel&&b.kind==6&&fit.index!=i))&&b.w>10&&b.h>10){
                 half.x-=3*unit;half.y-=3*unit;
@@ -219,7 +259,7 @@ static bool UpdateLabels(){
     for(int i=0;i<current.header.count;i++){
         Node& n=nodes[i];
         if(current.items[i].box.kind==9){
-            if(!Is(n.frame,BUTTON_VT,root))return false;
+            if(!Child(n.frame))return false;
             Show(n.frame,Caption(i)[0]!=0);
         }
         if(n.caption&&!SetText(n.caption,Caption(i)))return false;
@@ -328,7 +368,7 @@ static bool Init(){
         Log("Unsupported or modified executable; no patch.");return false;
     }
     installed=Patch(TICK,reinterpret_cast<uintptr_t>(&Frame));
-    Log(installed?"Live 0.6 loaded. F11.":"UI tick call site occupied or unpatchable; no probe.");
+    Log(installed?"Live 0.7 loaded. F11.":"UI tick call site occupied or unpatchable; no probe.");
     return installed;
 }
 }
