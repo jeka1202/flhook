@@ -25,9 +25,9 @@ static void HideBinControls(void* self){
 // Button and text origins differ by nine reference pixels vertically.
 // Keep the menu and hit targets on one shared grid, including page navigation.
 static constexpr float binWidth=152.f, binX=399.f;
-static constexpr float BinY(unsigned id){return 412.f+id*28.f;}
+
 static constexpr unsigned LabelIndex(unsigned id){return id?9+id:6;}
-static_assert(BinY(5)+13.f<580.f,"Menu must fit above the lower edge");
+static_assert(BinY(5)+24.f<BinY(0)&&BinY(0)+12.f<440.f,"Menu must fit above the lower edge");
 // Native WireStaticControl draws a pair of horizontal edges with mask 5.
 // Overlap dark opaque strips inside the border. Create them once per button,
 // before its caption. They share its visibility and are never input targets.
@@ -47,6 +47,7 @@ static void BinBacking(void* root,unsigned id,bool active){
         WriteUi<unsigned>(p,0x378,active?0xff154563u:0xff0c1732u);
         WriteUi<unsigned char>(p,0x37c,1);
         ControlOp(p,1,0,0);
+        WriteUi<unsigned char>(p,0x6c,Read<unsigned char>(p,0x6c)&~1u);
     }
 }
 static void BinControl(void* root,unsigned id,float x,float y,float width,const std::wstring& label){
@@ -65,19 +66,48 @@ static void BinControl(void* root,unsigned id,float x,float y,float width,const 
     if(!p||Read<void*>(p,4)!=root)return;
     if(id>=6&&!SetText(p,label.c_str()))return;
     ControlOp(p,1,0,0);
+    if(id>=6)WriteUi<unsigned char>(p,0x6c,Read<unsigned char>(p,0x6c)&~1u);
 }
 static void MenuButton(void* root,unsigned id,const std::wstring& text,bool active=false){
     BinBacking(root,id,active);
     BinControl(root,id,binX,BinY(id),binWidth,L"");
     BinControl(root,LabelIndex(id),binX,BinY(id)-9.f,binWidth-4.f,text);
 }
+// Temporarily suppress only the stock central transaction controls.
+static const unsigned detailOffsets[]={0x364,0x368,0x36c,0x370,0x378,0x37c,0x380,
+    0x9a0,0x9a4,0x9a8,0x9ac,0x9b0,0x9b4,0x9b8,0x9bc,0x9c0,0x9c4,0x9c8,0x9cc,0x9d0,0x9d4,0x9d8};
+struct BinDetail {void* p;unsigned char bits;};
+static BinDetail binDetails[sizeof(detailOffsets)/sizeof(*detailOffsets)]={};
+static void* detailRoot=nullptr;
+static void RestoreBinDetails(void* self){
+    if(detailRoot!=self)return;
+    for(unsigned i=0;i<sizeof(detailOffsets)/sizeof(*detailOffsets);i++){
+        auto saved=binDetails[i];
+        if(saved.p&&Read<void*>(self,detailOffsets[i])==saved.p)
+            WriteUi<unsigned char>(saved.p,0x6c,(Read<unsigned char>(saved.p,0x6c)&~3u)|saved.bits);
+    }
+    detailRoot=nullptr;
+}
 static void PaintMenu(void* self){
-    MenuButton(self,0,binOpen?L"CLOSE LIST  ^":L"SELECT CONTAINER  v");
+    if(binOpen){
+        HideTransferWelcome(self);
+        detailRoot=self;
+        for(unsigned i=0;i<sizeof(detailOffsets)/sizeof(*detailOffsets);i++){
+            void* p=Read<void*>(self,detailOffsets[i]);
+            binDetails[i]={p,0};
+            if(!p)continue;
+            unsigned char flags=Read<unsigned char>(p,0x6c);
+            binDetails[i].bits=flags&3;
+            WriteUi<unsigned char>(p,0x6c,flags&~3u);
+        }
+    }
+    MenuButton(self,0,binOpen?L"CLOSE LIST  v":L"SELECT CONTAINER  ^");
     if(binOpen)for(unsigned i=0;i<5;i++){
         unsigned n=binPage+i;
         bool more=i==4;
         if(more?binNames.size()<=4:n>=binNames.size())continue;
-        std::wstring line=more?L"NEXT PAGE  >":std::wstring(n==storageBin?L">  ":L"")+std::to_wstring(n)+L"   "+BinName(n);
+        std::wstring line=more?L"PgDn   NEXT PAGE":L"["+std::to_wstring(i+1)+L"]   "+BinName(n);
+        if(GameBinHit()==(int)i+1)line=L"> "+line;
         MenuButton(self,1+i,line,!more&&n==storageBin);
     }
 }
@@ -92,7 +122,7 @@ static void PaintBins(void* self,const StockKey& key){
     std::wstring title=storageBin?std::to_wstring(storageBin)+L" / "+BinName(storageBin):L"STORAGE";
     SetText(Read<void*>(self,0x384),title.c_str());
     PaintMenu(self);
-    if(key.Valid()&&spaceArch==key.arch&&unitMilli>=0&&freeMilli>=0){
+    if(!binOpen&&key.Valid()&&spaceArch==key.arch&&unitMilli>=0&&freeMilli>=0){
         long long total=unitMilli*transferAmount;
         long long after=freeMilli+(transferDeposit?total:-total);
         BinControl(self,7,402,353,204,L"Volume   "+VolumeText(unitMilli)+L"  x  "+std::to_wstring(transferAmount)+L"  =  "+VolumeText(total));

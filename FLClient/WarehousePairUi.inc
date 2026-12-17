@@ -220,27 +220,24 @@ static bool OwnForeground(){
     DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
     return pid==GetCurrentProcessId();
 }
-static int binQueued=-1;
-static ULONGLONG binQueuedAt=0;
+// Shared local NN_Dealer coordinates. Caption and input use the same grid.
+static constexpr float BinY(unsigned id){return id?274.f+30.f*(id-1):424.f;}
 static int BinHit(int x,int y,int w,int h){
-    if(w<=0||h<=0)return -1;
-    // Reference capture includes 26 px of non-client title bar.
+    if(w<=0||h<=0||x<0||y<0||x>=w||y>=h)return -1;
     float dx=(x-w*.5f)*600.f/h, cy=y*600.f/h;
     if(std::fabs(dx-5.f)>77.f)return -1;
-    for(int i=1;i<=5;i++)if(std::fabs(cy-(384.f+28.65f*i))<=12.5f)return i;
+    for(unsigned i=0;i<=5;i++)
+        if(std::fabs(cy-(384.f+1.023f*(BinY(i)-412.f)))<=12.5f)return (int)i;
     return -1;
 }
-static int BinScreenHit(POINT point){
-    HWND window=GetForegroundWindow();RECT r={};
-    if(!OwnForeground()||!GetClientRect(window,&r)||!ScreenToClient(window,&point))return -1;
-    return BinHit(point.x,point.y,r.right,r.bottom);
+static int GameBinHit(){
+    const auto state=reinterpret_cast<const volatile int*>(0x616840);
+    const auto size=reinterpret_cast<const volatile int*>(0x610850);
+    return BinHit(state[0],state[1],size[0],size[1]);
 }
 static LRESULT CALLBACK TransferGetMessage(int code,WPARAM removal,LPARAM argument){
     if(code==HC_ACTION&&removal==PM_REMOVE&&argument&&transferKeyArmed){
         const MSG* m=reinterpret_cast<const MSG*>(argument);
-        if(binOpen&&m->message==WM_LBUTTONDOWN){
-            binQueued=BinScreenHit(m->pt);binQueuedAt=GetTickCount64();
-        }
         const ULONG_PTR flags=(ULONG_PTR)m->lParam;
         if((m->message==WM_KEYDOWN||m->message==WM_SYSKEYDOWN)&&m->wParam==VK_F8&&
            (flags&(1ul<<30))==0&&OwnForeground())transferInput.Note(GetTickCount64());
@@ -551,9 +548,11 @@ void __fastcall StockBuyHook(void* self,void*,unsigned n){
     if(!handled)reinterpret_cast<NativeBuy>(0x47eab0)(self,n);
 }
 static void PollBinMenu(void*);
+static void RestoreBinDetails(void*);
 static void BeforeStock(void* self){
     updatingDealer=nullptr;
     if(!Root(self))return;
+    RestoreBinDetails(self);
     RestoreTransferWelcome(self);
     HideBinControls(self);
     if((Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1){
@@ -1297,10 +1296,9 @@ static void ActivateBin(void* self,unsigned i){
     auto tick=GetTickCount64();
     if(i==0){
         if(tick-binLastToggle<180)return;
-        binLastToggle=tick;binQueued=-1;binPage=storageBin/4*4;binOpen=!binOpen;return;
+        binLastToggle=tick;binPage=storageBin/4*4;binOpen=!binOpen;return;
     }
     if(!binOpen)return;
-    binQueued=-1;
     if(i==5){
         if(binNames.size()<=4||tick-binLastPage<220)return;
         binLastPage=tick;binPage=binPage+4<binNames.size()?binPage+4:0;return;
@@ -1322,18 +1320,24 @@ static void ActivateBin(void* self,unsigned i){
 }
 static void PollBinMenu(void* self){
     static unsigned previous=0;
-    const int keys[]={VK_LBUTTON,'1','2','3','4',VK_NEXT,VK_ESCAPE};
-    unsigned mask=0;
-    bool enabled=DealerMenu(self)&&OwnForeground();
-    if(enabled)for(unsigned i=0;i<7;i++)if(GetAsyncKeyState(keys[i])&0x8000)mask|=1u<<i;
-    unsigned pressed=mask&~previous;previous=mask;
-    int hit=binQueued;binQueued=-1;
-    if(!enabled||!binOpen)return;
-    if(pressed&64){binOpen=false;return;}
-    for(unsigned i=1;i<=5;i++)if(pressed&(1u<<i)){ActivateBin(self,i);return;}
-    if(GetTickCount64()-binQueuedAt>300)hit=-1;
-    if(hit<0&&(pressed&1)){POINT pt;if(GetCursorPos(&pt))hit=BinScreenHit(pt);}
-    if(hit>0)ActivateBin(self,(unsigned)hit);
+    static int armed=-1;
+    if(!DealerMenu(self)||!OwnForeground()){previous=0;armed=-1;return;}
+    const int keys[]={'1','2','3','4',VK_NEXT,VK_ESCAPE};
+    unsigned mask=(*reinterpret_cast<const volatile unsigned*>(0x616850)&1u);
+    for(unsigned i=0;i<6;i++)if(GetAsyncKeyState(keys[i])&0x8000)mask|=2u<<i;
+    unsigned pressed=mask&~previous,released=previous&~mask;previous=mask;
+    if(!binOpen){armed=-1;return;}
+    if(pressed&64){binOpen=false;armed=-1;return;}
+    for(unsigned i=1;i<=5;i++)if(pressed&(1u<<i)){armed=-1;ActivateBin(self,i);return;}
+    int hit=GameBinHit();
+    if(pressed&1){
+        armed=hit;
+        char msg[120];sprintf_s(msg,"Storage 0.8.5: game mouse down row=%d page=%u",hit,binPage);Log(msg);
+    }
+    if(released&1){
+        int choice=armed;armed=-1;
+        if(choice>0&&choice==hit)ActivateBin(self,(unsigned)choice);
+    }
 }
 static bool TransferEvent(void* self,int op,unsigned sender,unsigned value,int* result){
     const bool sale=SaleActive(self);
@@ -1348,6 +1352,7 @@ static bool TransferEvent(void* self,int op,unsigned sender,unsigned value,int* 
             if(binOpen&&sender!=(unsigned)Read<void*>(self,0x4d8))return true;
         }
     }
+    if(binOpen&&DealerMenu(self)&&(op==0x3e||op==0x45)){*result=1;return true;}
     if(!IsTransfer(self)&&!sale)return false;
     *result=1;
     if(transferPainting||painting||fault)return true;
@@ -1436,13 +1441,15 @@ static bool TestNativeTotalRow(){
     return row.label==-1&&row.value==2&&FormatSaleMoney(0)==L"$0";
 }
 static int PairTest(){
-    if(BinHit(405,412,800,600)!=1||BinHit(405,442,800,600)!=2||
-       BinHit(400,470,800,600)!=3||BinHit(405,499,800,600)!=4||
-       BinHit(405,527,800,600)!=5||BinHit(405,384,800,600)!=-1||
-       BinHit(650,442,800,600)!=-1||BinHit(810,884,1600,1200)!=2)return 0;
+    const int centers[]={396,243,274,304,335,366};
+    for(int i=0;i<=5;i++){
+        if(BinHit(405,centers[i],800,600)!=i||BinHit(810,centers[i]*2,1600,1200)!=i||
+           BinHit(965,centers[i]*2,1920,1200)!=i)return 0;
+    }
+    if(BinHit(405,442,800,600)!=-1||BinHit(650,304,800,600)!=-1)return 0;
     for(unsigned i=0;i<6;++i){
         if(LabelIndex(i)<6||LabelIndex(i)>=sizeof(binControls)/sizeof(*binControls))return 0;
-        if(i&&BinY(i)-BinY(i-1)<=24.f)return 0;
+        if(i>1&&BinY(i)-BinY(i-1)<=24.f)return 0;
     }
     if(!ReadBins(Split(L"WH2|id|BINS|U1RPUkFHRQ==|QQ==|Qg==|Qw==|V2F0ZXI="))||binNames[4]!=L"Water")return 0;
     if(!SpaceFrame(Split(L"WH2|id|SPACE|0|123|125000|125000|1000|SmVrYQ=="),123)||pilotName!=L"Jeka"||
