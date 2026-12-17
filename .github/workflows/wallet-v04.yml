@@ -1,0 +1,55 @@
+name: Wallet.NET v0.5 x86 candidate
+on:
+  push:
+    branches: [pilot-bank-native-v05]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile and test FLHook.NET including Warehouse regression
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x86
+          if errorlevel 1 exit /b 1
+          call DotNetBridge\CI_BUILD.bat || exit /b 1
+          mkdir BankSmoke
+          copy DotNetBridge\dist\FLHook.NET\FLHook.NET.SDK.dll BankSmoke\ || exit /b 1
+          copy DotNetBridge\dist\FLHook.NET\warehouse_sqlite3.dll BankSmoke\ || exit /b 1
+          set "CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+          "%CSC%" /nologo /platform:x86 /reference:BankSmoke\FLHook.NET.SDK.dll /out:BankSmoke\StorageTest.exe DotNetBridge\StorageTest.cs DotNetBridge\StockPlugins\Warehouse.cs || exit /b 1
+          BankSmoke\StorageTest.exe || exit /b 1
+          "%CSC%" /nologo /platform:x86 /reference:BankSmoke\FLHook.NET.SDK.dll /out:BankSmoke\WalletTests.exe WalletClient\WalletBankTests.cs DotNetBridge\StockPlugins\WalletBank.cs || exit /b 1
+          BankSmoke\WalletTests.exe || exit /b 1
+      - name: Build combined native client and validate protocol
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x86
+          if errorlevel 1 exit /b 1
+          python WalletClient\BuildNative.py || exit /b 1
+          mkdir WalletClient\dist\Client\EXE
+          pushd FLClient
+          cl /nologo /LD /O2 /MT /EHsc /D_WIN32_WINNT=0x0601 WalletWarehouse.generated.cpp /link ole32.lib crypt32.lib /MACHINE:X86 /SUBSYSTEM:WINDOWS,6.01 /OUT:..\WalletClient\dist\Client\EXE\FLClientWarehouse.dll || exit /b 1
+          cl /nologo /MT /EHsc WarehouseHost.cpp /link /MACHINE:X86 /SUBSYSTEM:CONSOLE,6.01 /OUT:..\WalletClient\dist\Client\EXE\WarehouseHost.exe || exit /b 1
+          popd
+          pushd WalletClient\dist\Client\EXE
+          WarehouseHost.exe || exit /b 1
+          del WarehouseHost.exe
+          del /Q *.lib *.exp 2>nul
+          popd
+      - name: Package server plugin and instructions
+        shell: cmd
+        run: |
+          mkdir WalletClient\dist\Server\EXE\FLHook.NET\Plugins WalletClient\dist\Server\EXE\flhook_plugins
+          copy /Y DotNetBridge\StockPlugins\WalletBank.cs WalletClient\dist\Server\EXE\FLHook.NET\Plugins\ || exit /b 1
+          copy /Y WalletClient\walletbank.cfg WalletClient\dist\Server\EXE\flhook_plugins\ || exit /b 1
+          copy /Y WalletClient\PILOT_BANK_RU.md WalletClient\dist\ || exit /b 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Wallet.NET-v0.5-client-server-x86-candidate
+          path: WalletClient/dist/
+          if-no-files-found: error
