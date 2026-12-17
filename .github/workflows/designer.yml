@@ -1,7 +1,7 @@
 name: FLNativeUI Designer
 on:
   push:
-    branches: [flnativeui-designer-v01]
+    branches: [flnativeui-designer-v02]
 permissions:
   contents: read
 jobs:
@@ -17,5 +17,5 @@ jobs:
         run: call Designer\build.cmd
       - uses: actions/upload-artifact@v4
         with:
-          name: FLNativeUI-Designer-0.1-x86
+          name: FLNativeUI-Designer-0.2-x86
           path: Designer/

@@ -106,7 +106,7 @@ public class Project {
  }
 }
 class Surface:Panel {public Surface(){DoubleBuffered=true;ResizeRedraw=true;}}
-class Editor:Form {
+partial class Editor:Form {
  Project p=Project.Bank();
  Surface canvas=new Surface();
  Panel view=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Color.FromArgb(20,26,39)};
@@ -133,12 +133,14 @@ class Editor:Form {
   view.Controls.Add(canvas);
   Controls.Add(view);Controls.Add(left);Controls.Add(right);Controls.Add(bar);
   var status=new StatusStrip();status.Items.Add(info);Controls.Add(status);
-  Btn("Новый",()=>Replace(new Project(),""));Btn("Банк",()=>Replace(Project.Bank(),""));
+  Btn("Склад",LoadStorage);Btn("Новый",()=>Replace(new Project(),""));Btn("Банк",()=>Replace(Project.Bank(),""));
   Btn("Открыть",OpenFile);Btn("Сохранить",()=>Write(false));Btn("Копия файла",()=>Write(true));
   Btn("↶",()=>History(undo,redo));Btn("↷",()=>History(redo,undo));Btn("Дубль",Duplicate);Btn("Удалить",Remove);
   Btn("↑",()=>Layer(1));Btn("↓",()=>Layer(-1));
   snap.CheckOnClick=preview.CheckOnClick=true;snap.Checked=true;bar.Items.Add(snap);bar.Items.Add(preview);
-  snap.CheckedChanged+=delegate{canvas.Invalidate();};preview.CheckedChanged+=delegate{canvas.Invalidate();};
+  snap.CheckedChanged+=delegate{canvas.Invalidate();};preview.CheckedChanged+=delegate{grid.Enabled=left.Enabled=!preview.Checked;StartPreview();};
+  canvas.MouseWheel+=(s,e)=>ScrollStorage(World(e.Location),-Math.Sign(e.Delta));
+  view.MouseWheel+=(s,e)=>ScrollStorage(World(canvas.PointToClient(view.PointToScreen(e.Location))),-Math.Sign(e.Delta));
   Combo(resolution,new[]{"800x600","1024x768","1280x720","1920x1080","2560x1440"});
   Combo(zoom,new[]{"Fit","50","75","100","125","150","200"});
   view.Resize+=delegate{ScaleView();};
@@ -158,9 +160,13 @@ class Editor:Form {
   };
   FormClosing+=(s,e)=>{e.Cancel=!Discard();};
   Shown+=delegate{ScaleView();};
-  ResetProject(p,"");
+  ResetProject(p,"");LoadStorage();
  }
- void Btn(string title,Action action){bar.Items.Add(title,null,delegate{action();});}
+ void LoadStorage(){
+  try{Replace(Project.Load(File.ReadAllText(Path.Combine(Application.StartupPath,"STORAGE.flui"))),"");}
+  catch(Exception ex){MessageBox.Show(ex.Message);}
+ }
+ void Btn(string title,Action action){bar.Items.Add(title,null,delegate{if(preview.Checked)preview.Checked=false;action();});}
  void Combo(ToolStripComboBox c,string[] values){
   c.DropDownStyle=ComboBoxStyle.DropDownList;c.AutoSize=false;c.Width=c==zoom?62:104;
   c.Items.AddRange(values);c.SelectedIndex=0;bar.Items.Add(c);c.SelectedIndexChanged+=delegate{ScaleView();};
@@ -183,7 +189,7 @@ class Editor:Form {
   var map=p.Items.ToDictionary(i=>i.Name,i=>new TreeNode(i.Name){Tag=i,Name=i.Name});
   foreach(var i in p.Items)(String.IsNullOrEmpty(i.Parent)?tree.Nodes:map[i.Parent].Nodes).Add(map[i.Name]);
   tree.ExpandAll();tree.EndUpdate();busy=false;
-  Text="FLNativeUI Designer 0.1   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
+  Text="FLNativeUI Designer 0.2   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
   SelectItem(selected);
  }
  void Commit(){
@@ -196,7 +202,7 @@ class Editor:Form {
   if(from.Count==0)return;to.Push(last);p=Project.Load(last=from.Pop());selected=null;RefreshTree();
  }
  void ResetProject(Project project,string file){
-  p=project;path=file;last=saved=p.Save();undo.Clear();redo.Clear();selected=null;RefreshTree();
+  preview.Checked=false;p=project;path=file;last=saved=p.Save();undo.Clear();redo.Clear();selected=null;RefreshTree();
  }
  bool Discard(){
   if(saved==last)return true;
@@ -211,7 +217,7 @@ class Editor:Form {
  }
  bool Write(bool copy){
   string file=path;
-  if(copy||file=="")using(var d=new SaveFileDialog{Filter="FLNativeUI|*.flui",DefaultExt="flui",FileName=path==""?"PilotBank.flui":Path.GetFileName(path)}){
+  if(copy||file=="")using(var d=new SaveFileDialog{Filter="FLNativeUI|*.flui",DefaultExt="flui",FileName=path==""?(p.Find("ComboBox1")==null?"PilotBank.flui":"MyStorage.flui"):Path.GetFileName(path)}){
    if(d.ShowDialog()!=DialogResult.OK)return false;file=d.FileName;
   }
   try{
@@ -247,7 +253,7 @@ class Editor:Form {
  protected override bool ProcessCmdKey(ref Message m,Keys k){
   if(k==(Keys.Control|Keys.S))return Write(false);
   if(k==(Keys.Control|Keys.O)){OpenFile();return true;}
-  if(!grid.ContainsFocus&&!drag){
+  if(!preview.Checked&&!grid.ContainsFocus&&!drag){
    if(k==(Keys.Control|Keys.Z)){History(undo,redo);return true;}
    if(k==(Keys.Control|Keys.Y)){History(redo,undo);return true;}
    if(k==(Keys.Control|Keys.D)){Duplicate();return true;}
@@ -261,7 +267,8 @@ class Editor:Form {
  int Snap(int x){return snap.Checked&&(ModifierKeys&Keys.Alt)==0?(int)Math.Round(x/5.0)*5:x;}
  Point World(Point pt){return new Point((int)Math.Round(pt.X/sx),(int)Math.Round(pt.Y/sy));}
  void Down(object s,MouseEventArgs e){
-  if(preview.Checked||e.Button!=MouseButtons.Left)return;
+  if(e.Button!=MouseButtons.Left)return;
+  if(preview.Checked){view.Focus();StorageClick(World(e.Location));return;}
   view.Focus();start=World(e.Location);
   SelectItem(p.Items.LastOrDefault(i=>p.Shown(i)&&p.Box(i).Contains(start)));
   if(selected==null)return;
@@ -288,7 +295,7 @@ class Editor:Form {
   g.Clear(Color.FromArgb(11,20,33));g.ScaleTransform(sx,sy);
   g.SmoothingMode=SmoothingMode.AntiAlias;
   foreach(var i in p.Items){
-   if(!p.Shown(i))continue;
+   if(!p.Shown(i)||Dynamic(i))continue;
    Rectangle r=p.Box(i);int x=r.X,y=r.Y,w=r.Width,h=r.Height,u=r.Right-1,v=r.Bottom-1,m=y+h/2;
    int alpha=i.Opacity*255/100;
    var state=g.Save();g.SetClip(r);
@@ -334,7 +341,7 @@ class Editor:Form {
    }
    g.Restore(state);
   }
-  if(preview.Checked)return;
+  if(preview.Checked){StorageDraw(g);return;}
   if(snap.Checked)using(var dot=new SolidBrush(Color.FromArgb(60,134,203,255)))
    for(int x=0;x<800;x+=10)for(int y=0;y<600;y+=10)g.FillRectangle(dot,x,y,1,1);
   if(selected!=null){
@@ -349,6 +356,20 @@ class Editor:Form {
  public static void Test(){
   using(var e=new Editor()){
    e.Show();Application.DoEvents();
+   e.resolution.SelectedIndex=0;e.zoom.SelectedItem="100";e.ScaleView();
+   string layout=e.p.Save();e.preview.Checked=true;
+   Check(e.store!=null&&e.columns==3&&e.store.Used==35);
+   e.StorageClick(new Point(70,160));Check(e.store.source==1&&e.store.target==0);
+   e.ScrollStorage(new Point(300,300),1);Check(e.store.offset==1);
+   e.ScrollStorage(new Point(300,300),-1);e.StorageClick(new Point(260,160));
+   Check(e.store.Max==65&&!e.store.Move(66)&&!e.store.Move(0)&&e.store.Move(65)&&e.store.Used==100);
+   e.store.chosen=e.store.Current[0];Check(!e.store.Move(1));
+   e.store.target=2;Check(e.store.Move(35)&&e.store.Count("Food")==100);
+   e.store.Select(2);e.store.target=3;e.store.chosen=e.store.Current[0];
+   Check(e.store.Move(60)&&e.store.Count("Water")==165&&layout==e.p.Save());
+   e.store.Select(1);
+   using(var img=new Bitmap(800,600)){using(var g=Graphics.FromImage(img))e.Draw(g);img.Save("StoragePreview.png");}
+   e.ResetProject(Project.Bank(),"");
    string s=e.p.Save();File.WriteAllText("PilotBank.flui",s,new UTF8Encoding(false));
    var q=Project.Load(File.ReadAllText("PilotBank.flui"));
    Check(q.Find("Deposit").OnClick=="DepositCredits"&&q.Box(q.Find("Deposit")).X==50&&q.Save()==s);
