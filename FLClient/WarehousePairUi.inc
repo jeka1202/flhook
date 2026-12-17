@@ -398,7 +398,7 @@ static StockKey MakeKey(void* p,unsigned good){
     HMODULE common=GetModuleHandleW(L"common.dll");
     auto convert=common?Export<Good2ArchFn>(common,"?Good2Arch@@YAII@Z"):nullptr;
     if(!convert||reinterpret_cast<uintptr_t>(convert)!=*reinterpret_cast<uintptr_t*>(0x5c6360))return k;
-    k.dealer=p;k.good=good;k.arch=convert(good);
+    k.bin=storageBin;k.dealer=p;k.good=good;k.arch=convert(good);
     k.baseId=*reinterpret_cast<const unsigned*>(0x66873c);
     k.price=reinterpret_cast<NativePrice>(0x47f040)(p,good);
     k.cash=*reinterpret_cast<const int*>(0x673364);
@@ -488,13 +488,18 @@ static void ProcessStock(){
         Log(uncertain?"Purchase confirmation missing; restart after checking /wh list.":"Stock quote timed out.");
     }
 }
+static std::wstring QuotePrefix(const StockKey& k){
+    if(k.Transfer())return L"quote8 "+std::to_wstring(k.bin)+L" "+k.Mode()+L" ";
+    return std::wstring(k.sale?L"sellquote ":L"buyquote ")+std::to_wstring(k.bin)+L" ";
+}
+static std::wstring BinAction(const StockKey& k,unsigned count){
+    return L"binact "+offer.token+L" "+std::to_wstring(k.arch)+L" "+std::to_wstring(count)+L" "+std::to_wstring(k.bin);
+}
 static void ScheduleStock(){
     if(!wanted.Valid()||(!wanted.Transfer()&&!wanted.sale&&wanted.cash<wanted.price)||busyRequest||uncertain||GetTickCount64()<nextSend)return;
     if(QuotedLimit(offer,wanted,GetTickCount64())>0)return;
     DropOffer();requested=wanted;nextSend=GetTickCount64()+250;
-    std::wstring query=requested.withdraw?L"loadquote ":std::wstring(L"select ")+requested.Mode()+L" ";
-    if(requested.sale)query=L"sellquote "+std::to_wstring(requested.bin)+L" ";
-    if(requested.Transfer())query=L"quote8 "+std::to_wstring(requested.bin)+L" "+requested.Mode()+L" ";
+    std::wstring query=QuotePrefix(requested);
     if(Begin(query+std::to_wstring(requested.arch),false))LogKey(requested.Transfer()?"Transfer quote requested":"Stock quote requested",requested,0);
     else nextSend=GetTickCount64()+3000;
 }
@@ -534,7 +539,7 @@ static bool RoutePurchase(void* inv,unsigned n){
     StockKey k=MakeKey(p,good);
     int max=QuotedLimit(offer,k,GetTickCount64());
     if(max<=0||n>(unsigned)max){LogKey("Stock buy blocked: quote missing or amount changed",k,(int)n);return true;}
-    std::wstring args=L"act "+offer.token+L" "+std::to_wstring(k.arch)+L" "+std::to_wstring(n);
+    std::wstring args=BinAction(k,n);
     DropOffer();nextSend=GetTickCount64()+300;
     if(!Begin(args,true)){
         uncertain=true;Log("Stock buy send failed; verify stock before restarting.");
@@ -1285,7 +1290,7 @@ void __fastcall TransferDealerFill(void* self,void*){
 static void CommitTransfer(void* self){
     StockKey k=SaleActive(self)?SaleKey(self):TransferKey(self);int max=TransferLimit(self,k);
     if(!max||!transferAmount||transferAmount>(unsigned)max){Log("Transfer rejected: stale server quote or unavailable quantity.");return;}
-    std::wstring args=L"act "+offer.token+L" "+std::to_wstring(k.arch)+L" "+std::to_wstring(transferAmount);
+    std::wstring args=BinAction(k,transferAmount);
     DropOffer();transferMaximum=0;nextSend=GetTickCount64()+300;
     if(!Begin(args,true)){uncertain=true;Log("Transfer send failed; verify warehouse and cargo before retrying.");}
     else LogKey(k.sale?"Native SELL warehouse -> dealer":k.deposit?"Native TRANSFER cargo -> warehouse":"Native TRANSFER warehouse -> cargo",k,(int)transferAmount);
@@ -1463,7 +1468,11 @@ static int PairTest(){
     if(!feed(L"BEGIN|shop|0|1|12|"+id+L"|1|0|0|100000|2684"))return 0;
     if(!feed(L"ROW|0|1007|40|66|R29vZHM=")||offer.valid)return 0;
     if(!feed(L"END|1")||QuotedLimit(offer,k,offer.when)!=40)return 0;
-    StockKey other=k;other.arch=1008;
+    StockKey other=k;other.bin=4;
+    if(QuotedLimit(offer,other,offer.when)||QuotePrefix(other)!=L"buyquote 4 "||
+       BinAction(other,2)!=L"binact "+id+L" 1007 2 4")return 0;
+    other.deposit=true;if(QuotePrefix(other)!=L"quote8 4 cargo ")return 0;
+    other=k;other.arch=1008;
     if(QuotedLimit(offer,other,offer.when)!=0||QuotedLimit(offer,k,offer.when+105000)!=0)return 0;
     other=k;other.cash=1;if(QuotedLimit(offer,other,offer.when)!=0)return 0;
     request=id;busyRequest=true;actionRequest=false;DropOffer();

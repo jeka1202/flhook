@@ -509,7 +509,8 @@ public sealed class Warehouse : Plugin {
         int saved;SavedCount(path,0,out saved);
         if(p.Cash!=expected||saved!=expected)throw new IOException("Saved cash mismatch");
     }
-    private string DirectPurchase(Player p,string owner,Offer offer,int n,int quoted){
+    private string DirectPurchase(Player p,string owner,Offer offer,int n,int quoted,int bin){
+        string destination=Compartment(owner,bin);
         if(!directBuy||!Industry.Available||AnyPending(owner))throw new InvalidOperationException("Direct purchase unavailable or pending operation");
         AbandonPurchase(p.Id,"direct purchase");
         string baseName;uint sys,b=Docked(p,out baseName,out sys);
@@ -524,12 +525,12 @@ public sealed class Warehouse : Plugin {
         if(!busy.Add(owner))throw new InvalidOperationException("Operation active");
         try{
             ConfirmMoney(p,owner,character,b,path,before);
-            tx=store.PreparePurchase(new WarehousePurchase{Owner=owner,Character=character,BaseName=baseName,BaseId=b,SystemId=sys,ArchetypeId=offer.Arch,Nickname=Label(offer.Arch),Count=n,Category=offer.Category,BeforeCash=before,AfterCash=after});
+            tx=store.PreparePurchase(new WarehousePurchase{Owner=destination,Character=character,BaseName=baseName,BaseId=b,SystemId=sys,ArchetypeId=offer.Arch,Nickname=Label(offer.Arch),Count=n,Category=offer.Category,BeforeCash=before,AfterCash=after});
             // No AddCargo, hold check, or client-supplied money in this path.
             p.AddCash(-(int)cost);
             ConfirmMoney(p,owner,character,b,path,after);
-            store.CompletePurchase(owner,tx);
-            Log("Direct purchase committed "+tx+" "+n+" x "+offer.Arch+" paid "+cost);
+            store.CompletePurchase(destination,tx);
+            Log("Direct purchase committed bin="+Number(bin)+" "+tx+" "+n+" x "+offer.Arch+" paid "+cost);
             return "OK Stored "+n+" x "+DisplayName(offer.Arch,offer.Nick)+" for "+cost+" credits";
         }catch(Exception e){
             if(tx==null)throw;
@@ -706,6 +707,10 @@ public sealed class Warehouse : Plugin {
             long now=uiClock.ElapsedMilliseconds,last;
             if(uiLast.TryGetValue(p.Id,out last)&&now-last<100){Frame2(p,req,"ERROR",Enc("Request rate limit"));return;}
             uiLast[p.Id]=now;string owner=WarehouseStore.OwnerKey(p);
+            if(a[1]=="buyquote"&&a.Length==4){
+                int destination=IndustryData.Int(a[2],0,BinNames(owner).Length-1);
+                Select2(p,req,owner,"shop",Id(a[3]),false,destination,false);return;
+            }
             if((a[1]=="sellpage"||a[1]=="sellquote")&&a.Length==4){
                 var bins=BinNames(owner);int index=IndustryData.Int(a[2],0,bins.Length-1);
                 if(a[1]=="sellpage"){
@@ -742,12 +747,14 @@ public sealed class Warehouse : Plugin {
             if(a[1]=="select"&&a.Length==4){
                 Select2(p,req,owner,a[2],Id(a[3]));return;
             }
-            if(a[1]=="act"&&a.Length==5){
+            if((a[1]=="act"&&a.Length==5)||(a[1]=="binact"&&a.Length==6)){
                 List<UiPage> candidates;WarehouseLine r;
                 if(!HexId(a[2])||!pages.TryGetValue(p.Id,out candidates))throw new InvalidOperationException("Refresh expired selection");
                 UiPage t=candidates.Find(x=>x.Ticket==a[2]);
                 if(t==null)throw new InvalidOperationException("Refresh expired selection");
                 pages.Remove(p.Id);uiTickets.Remove(p.Id);
+                if(a[1]=="binact"&&IndustryData.Int(a[5],0,BinNames(owner).Length-1)!=t.Bin)
+                    throw new InvalidOperationException("Container changed; refresh selection");
                 string bname;uint sys,b=Docked(p,out bname,out sys);
                 if(now>t.Expires||t.Owner!=owner||t.Character!=p.Name||t.Base!=b||AnyPending(owner))throw new InvalidOperationException("Stale or locked selection");
                 uint arch=Id(a[3]);int n=IndustryData.Int(a[4],1,maximum);
@@ -755,7 +762,7 @@ public sealed class Warehouse : Plugin {
                 if(t.Mode=="shop"){
                     Dictionary<uint,Offer> list;Offer o;
                     if(!markets.TryGetValue(b,out list)||!list.TryGetValue(arch,out o))throw new InvalidOperationException("Offer no longer available");
-                    string result=DirectPurchase(p,owner,o,n,t.Prices[arch]);
+                    string result=DirectPurchase(p,owner,o,n,t.Prices[arch],t.Bin);
                     Frame2(p,req,result.StartsWith("OK ")?"OK":"ERROR",Enc(result));
                 }else if(t.Mode=="sell"){
                     if(store.Quantity(Compartment(owner,t.Bin),b,arch)!=r.Quantity)throw new InvalidOperationException("Quantity changed; refresh");

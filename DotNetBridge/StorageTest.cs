@@ -32,6 +32,12 @@ class StorageTest {
         Check(store.HasPending(source));
         store.CompleteSale(source,ticket);
         Check(store.Quantity(source,1,2)==5&&store.Quantity(owner,1,2)==3&&!store.HasPending(source));
+        var buy=new WarehousePurchase{Owner=source,Character="Test",BaseName="Base",Nickname="water",BaseId=1,SystemId=3,ArchetypeId=2,Count=6,BeforeCash=60,AfterCash=0};
+        string purchase=store.PreparePurchase(buy);
+        try{store.CompletePurchase(owner,purchase);throw new Exception("Wrong destination accepted");}catch(InvalidOperationException){}
+        store.CompletePurchase(source,purchase);
+        Check(store.Quantity(source,1,2)==11&&store.Quantity(owner,1,2)==3&&!store.HasPending(source));
+        Console.WriteLine("PASS container purchase and wrong destination rejection");
         Console.WriteLine("PASS storage isolation and transfers");
     }
 }
