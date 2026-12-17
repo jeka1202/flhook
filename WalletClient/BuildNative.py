@@ -24,4 +24,7 @@ assert s.count('#include "WarehousePairUi.inc"')==1
 s=s.replace('#include "WarehousePairUi.inc"','#include "WalletWarehousePair.generated.inc"')
 s=s.replace('try{return PairTest();}', 'try{return PairTest()&&WbTest();}')
 s=s.replace('FLClient stock warehouse Transfer input test active: F8 toggles native trade/transfer.','FLClient Wallet v0.5 + Warehouse active: F8 trade/transfer, F9 wallet, F10 UI audit.')
+assert 'void Restore(){' in s and 'Log("FLClient Wallet v0.5' in s
+s=s.replace('void Restore(){','void Restore(){\n    if(flyInstalled){ReplaceCall(0x5b2938,reinterpret_cast<uintptr_t>(&FlyFrame),0x59e080);flyInstalled=false;}')
+s=s.replace('Log("FLClient Wallet v0.5','flyInstalled=FlySupported()&&ReplaceCall(0x5b2938,0x59e080,reinterpret_cast<uintptr_t>(&FlyFrame));\n    Log(flyInstalled?"F9 flight hook ready":"F9 flight unavailable: unsupported UI or occupied tick");\n    Log("FLClient Wallet v0.6')
 (p/'WalletWarehouse.generated.cpp').write_text(s,encoding='utf-8')

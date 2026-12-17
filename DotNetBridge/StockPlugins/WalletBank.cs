@@ -276,7 +276,7 @@ public sealed class WalletBank : Plugin {
     private bool enabled,started,autoInitialize=false;
     private sealed class Identity {
         public string Key,Name,Path;
-        public uint Base;
+        public uint Base,Ship,SystemId;
     }
     private sealed class Quote {
         public Identity Pilot;
@@ -308,7 +308,7 @@ public sealed class WalletBank : Plugin {
             ledger=new WalletBankLedger(path);
             RecoverOnStartup();
             foreach(var t in ledger.PeerPending())Log("Pending peer "+t.Id+" "+t.NameA+" -> "+t.NameB+" amount="+t.Amount+" native A "+t.NativeA+" -> "+t.AfterA+" native B "+t.NativeB+" -> "+t.AfterB);
-            Log("Wallet.NET v0.5.1 bank ready. Pending operations: "+ledger.PendingAll().Length+"; peer: "+ledger.PeerPending().Length);
+            Log("Wallet.NET v0.6 bank ready. Pending operations: "+ledger.PendingAll().Length+"; peer: "+ledger.PeerPending().Length);
             return true;
         }catch(Exception e){Disable("journal open failed; restore existing journal or enable auto_initialize only on a verified first install: "+e.Message);return false;}
     }
@@ -345,18 +345,24 @@ public sealed class WalletBank : Plugin {
         foreach(char c in n)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'))return false;
         return true;
     }
-    private static Identity GetIdentity(Player p,bool docked){
+    private static Identity GetIdentity(Player p,bool requireSave){
         if(p.InCharacterMenu)throw new InvalidOperationException("Select a character first.");
         string name=p.Name,account=Accounts.Id(name),character=Accounts.CharacterFileName(name);
         if(String.IsNullOrWhiteSpace(name)||String.IsNullOrWhiteSpace(account)||!SafeFile(character))
             throw new InvalidOperationException("Character identity unavailable.");
         var id=new Identity{Name=name,Key=WalletBankLedger.Hash(account.Length.ToString(Inv)+":"+account+":"+character.ToLowerInvariant())};
-        if(!docked)return id;
+        if(!requireSave)return id;
         var loc=p.Location;
-        if(loc.BaseId==0||loc.SystemId==0)throw new InvalidOperationException("Dock at a station or planet first.");
-        string baseName=Server.BaseNickname(loc.BaseId);
-        if(String.IsNullOrWhiteSpace(baseName)||baseName.EndsWith("_proxy_base",StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Wallet transfer unavailable at this base.");
+        if(loc.SystemId==0)throw new InvalidOperationException("Wait until launch or docking completes.");
+        if(loc.BaseId==0){
+            if(loc.ShipId==0||p.ShipId!=loc.ShipId)throw new InvalidOperationException("No active ship.");
+            id.Ship=loc.ShipId;
+        }else{
+            string baseName=Server.BaseNickname(loc.BaseId);
+            if(String.IsNullOrWhiteSpace(baseName)||baseName.EndsWith("_proxy_base",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Wallet transfer unavailable at this base.");
+        }
+        id.SystemId=loc.SystemId;
         string root=Path.GetFullPath(Accounts.SaveDirectory(name));
         string path=Path.Combine(root,character+".fl");
         if((File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
@@ -364,7 +370,7 @@ public sealed class WalletBank : Plugin {
         id.Path=path;id.Base=loc.BaseId;return id;
     }
     private static bool Same(Identity a,Identity b){
-        return a.Name==b.Name&&a.Key==b.Key&&a.Base==b.Base&&String.Equals(a.Path,b.Path,StringComparison.OrdinalIgnoreCase);
+        return a.Name==b.Name&&a.Key==b.Key&&a.Base==b.Base&&a.Ship==b.Ship&&a.SystemId==b.SystemId&&String.Equals(a.Path,b.Path,StringComparison.OrdinalIgnoreCase);
     }
     public static int ReadSavedCash(string path){
         byte[] b;
@@ -485,7 +491,7 @@ public sealed class WalletBank : Plugin {
     private readonly HashSet<uint> onlineSlots=new HashSet<uint>();
     private long nextDiscovery;
     private void UiPage(Player p,string req,int page){
-        var id=GetIdentity(p,true);
+        var id=GetIdentity(p,false);
         var pilots=new List<KeyValuePair<uint,Identity>>();
         int listed=0;
         try{
@@ -547,7 +553,7 @@ public sealed class WalletBank : Plugin {
         // Preflight both accounts before any journal or engine mutation.
         if(!fromBank)ConfirmSave(p,a,ca);
         if(!toBank)ConfirmSave(target,b,cb);
-        if(!Same(a,GetIdentity(p,true))||!Same(b,GetIdentity(target,!toBank))||p.Cash!=ca||target.Cash!=cb)throw new InvalidOperationException("Pilot or balance changed");
+        if(!Same(a,GetIdentity(p,!fromBank))||!Same(b,GetIdentity(target,!toBank))||p.Cash!=ca||target.Cash!=cb)throw new InvalidOperationException("Pilot or balance changed");
         try{
             var tx=ledger.PreparePeer(req,a.Key,b.Key,a.Name,b.Name,fromBank,toBank,ca,cb,amount);
             if(!fromBank){p.AddCash(checked(tx.AfterA-tx.NativeA));ConfirmSave(p,a,tx.AfterA);}
@@ -576,7 +582,7 @@ public sealed class WalletBank : Plugin {
             uiLast[p.Id]=now;
             int page;
             if(parts.Length==3&&parts[1]=="page"&&Int32.TryParse(parts[2],NumberStyles.None,Inv,out page)&&page>=0&&page<50){UiPage(p,req,page);return;}
-            var id=GetIdentity(p,true);
+            var id=GetIdentity(p,!(parts.Length==8&&parts[1]=="peer"&&parts[5]=="E"));
             if(parts.Length<5||parts[2]!=id.Key)throw new InvalidOperationException("Character changed; refresh");
             ulong amount;
             if(parts[1]=="own"&&parts.Length==5&&(parts[3]=="L"||parts[3]=="E")&&UInt64.TryParse(parts[4],NumberStyles.None,Inv,out amount)){

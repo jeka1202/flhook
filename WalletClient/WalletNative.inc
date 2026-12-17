@@ -10,6 +10,7 @@ static bool wbActive=false,wbFault=false,wbPending=false,wbAction=false,wbValid=
 static bool wbFromBank=false,wbToBank=true,wbConfirm=false,wbRefresh=false;
 static int wbPage=0,wbSelected=-1,wbCount=0;
 static ULONGLONG wbAt=0,wbRefreshAt=0,wbConfirmAt=0,wbClickAt=0;
+static void* flyRoot=nullptr;
 static void* wbRoot=nullptr;
 static unsigned wbBase=0;
 static TransferInputEdge wbEdge,wbAuditEdge;
@@ -162,7 +163,8 @@ static void WbLabel(void* root,const char* name,int x,int y,int width,const std:
     void* p=Child(root,name);
     if(!p){
         Vec pos={(x-400.f-width*.5f)/341.f+.64f,(224.f-y)/341.f,-1.f};
-        p=reinterpret_cast<TextFactory>(0x5a0e30)(root,name,large?"ButtonText":"ItemName",pos,nullptr,width/341.f,.045f,large?1.15f:1.f,0,1,0,true);
+        if(root==flyRoot)pos=Vec{(x-400.f-width*.5f)/780.f,(326.f-y)/780.f+.012f,-.999f};
+        p=reinterpret_cast<TextFactory>(0x5a0e30)(root,name,large?"ButtonText":"ItemName",pos,nullptr,width/(root==flyRoot?780.f:341.f),.045f,large?1.15f:1.f,0,1,0,true);
     }
     if(!p||Read<void*>(p,4)!=root||!SetText(p,text.c_str()))throw 1;
     WbVisible(p,true);
@@ -174,6 +176,7 @@ static void WbButton(void* root,int i,const std::wstring& text,int hover,bool se
     if(!p){
         using Wire=void*(__thiscall*)(void*,const char*,const char*,const Vec&,const Vec&,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
         Vec pos={(b.x-405.f)/341.f+.652f,(214.f-b.y)/341.f,-1.f},size={b.w/682.f,b.h/682.f,0};
+        if(root==flyRoot){pos=Vec{(b.x-400.f)/780.f,(326.f-b.y)/780.f,-1.f};size=Vec{b.w/1560.f,b.h/1560.f,0};}
         p=reinterpret_cast<Wire>(0x5a1950)(root,name,nullptr,pos,size,0,0,0,0,0,0);
     }
     if(!p||Read<void*>(p,4)!=root)throw 1;
@@ -206,7 +209,7 @@ static void WbClick(int i){
     }else if(i==20)wbAmount.clear();
 }
 static void WbPaint(void* root){
-    WbHide(root);WbHideOwn(root);
+    if(root!=flyRoot)WbHide(root);WbHideOwn(root);
     const auto state=reinterpret_cast<const volatile int*>(0x616840);
     const auto size=reinterpret_cast<const volatile int*>(0x610850);
     bool fg=OwnForeground(),down=fg&&(*reinterpret_cast<const volatile unsigned*>(0x616850)&1u);
@@ -333,7 +336,7 @@ static void WbAuditProtected(void* root){
     __except(EXCEPTION_EXECUTE_HANDLER){Log("UIAUDIT stopped at unreadable control; wallet unaffected.");}
 }
 static bool WbPre(void* self){
-    if(wbFault||!Root(self))return false;
+    if(flyRoot||wbFault||!Root(self))return false;
     unsigned b=*reinterpret_cast<const unsigned*>(0x66873c);
     if(wbRoot!=self||wbBase!=b){if(wbPending&&wbAction)wbUncertain=true;WbCloseRequest();wbHidden.clear();wbRoot=self;wbBase=b;wbActive=false;wbValid=false;wbEdge.Reset();wbAuditEdge.Reset();wbAuditUntil=0;}
     WbRestore(self);
@@ -369,3 +372,5 @@ static bool WbTest(){
     if(WbMoney(L"1234567890")!=L"1,234,567,890")return false;
     return WbNum(L"18446744073709551615",n)&&n==~0ULL&&!WbNum(L"18446744073709551616",n)&&!WbNum(L"-1",n)&&!WbNum(L"",n)&&WbHex(L"0123456789abcdef0123456789abcdef",32);
 }
+
+#include "Flight.inc"
