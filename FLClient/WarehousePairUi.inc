@@ -221,7 +221,7 @@ static bool OwnForeground(){
     return pid==GetCurrentProcessId();
 }
 // Shared local NN_Dealer coordinates. Caption and input use the same grid.
-static constexpr float BinY(unsigned id){return 424.f+30.f*id;}
+static constexpr float BinY(unsigned id){return id==0?420.f:424.f+30.f*id;}
 static int BinHit(int x,int y,int w,int h){
     if(w<=0||h<=0||x<0||y<0||x>=w||y>=h)return -1;
     float dx=(x-w*.5f)*600.f/h, cy=y*600.f/h;
@@ -553,11 +553,9 @@ void __fastcall StockBuyHook(void* self,void*,unsigned n){
     if(!handled)reinterpret_cast<NativeBuy>(0x47eab0)(self,n);
 }
 static void PollBinMenu(void*);
-static void RestoreBinDetails(void*);
 static void BeforeStock(void* self){
     updatingDealer=nullptr;
     if(!Root(self))return;
-    RestoreBinDetails(self);
     RestoreTransferWelcome(self);
     HideBinControls(self);
     if((Read<unsigned char>(self,0x6c)&1)==0||Read<unsigned>(self,0x978)!=1){
@@ -1446,7 +1444,7 @@ static bool TestNativeTotalRow(){
     return row.label==-1&&row.value==2&&FormatSaleMoney(0)==L"$0";
 }
 static int PairTest(){
-    const int centers[]={396,427,458,488,519,550};
+    const int centers[]={392,427,458,488,519,550};
     for(int i=0;i<=5;i++){
         if(BinHit(405,centers[i],800,600)!=i||BinHit(810,centers[i]*2,1600,1200)!=i||
            BinHit(965,centers[i]*2,1920,1200)!=i)return 0;

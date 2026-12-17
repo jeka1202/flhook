@@ -22,7 +22,7 @@ static void HideBinControls(void* self){
         p=next;
     }
 }
-// Button and text origins differ by nine reference pixels vertically.
+// Button and text origins differ by eleven reference pixels vertically.
 // Keep the menu and hit targets on one shared grid, including page navigation.
 static constexpr float binWidth=152.f, binX=399.f;
 
@@ -69,36 +69,10 @@ static void BinControl(void* root,unsigned id,float x,float y,float width,const 
 static void MenuButton(void* root,unsigned id,const std::wstring& text,bool active=false){
     BinBacking(root,id,active);
     BinControl(root,id,binX,BinY(id),binWidth,L"");
-    BinControl(root,LabelIndex(id),binX,BinY(id)-9.f,binWidth-4.f,text);
+    BinControl(root,LabelIndex(id),binX,BinY(id)-11.f,binWidth-4.f,text);
 }
-// Hide the dealer infocard while expanded, including rich text and scroll controls.
-// Restore original visibility on the next frame before native rendering.
-static const unsigned detailOffsets[]={0x398,0x39c,0x3a0,0x4bc};
-struct BinDetail {void* p;unsigned char bits;};
-static BinDetail binDetails[sizeof(detailOffsets)/sizeof(*detailOffsets)]={};
-static void* detailRoot=nullptr;
-static void RestoreBinDetails(void* self){
-    if(detailRoot!=self)return;
-    for(unsigned i=0;i<sizeof(detailOffsets)/sizeof(*detailOffsets);i++){
-        auto saved=binDetails[i];
-        if(saved.p&&Read<void*>(self,detailOffsets[i])==saved.p)
-            WriteUi<unsigned char>(saved.p,0x6c,(Read<unsigned char>(saved.p,0x6c)&~3u)|saved.bits);
-    }
-    detailRoot=nullptr;
-}
+// Leave native infocard visibility and scrolling to the dealer.
 static void PaintMenu(void* self){
-    if(binOpen){
-
-        detailRoot=self;
-        for(unsigned i=0;i<sizeof(detailOffsets)/sizeof(*detailOffsets);i++){
-            void* p=Read<void*>(self,detailOffsets[i]);
-            binDetails[i]={p,0};
-            if(!p)continue;
-            unsigned char flags=Read<unsigned char>(p,0x6c);
-            binDetails[i].bits=flags&3;
-            WriteUi<unsigned char>(p,0x6c,flags&~3u);
-        }
-    }
     MenuButton(self,0,binOpen?L"CLOSE LIST  ^":L"SELECT CONTAINER  v");
     if(binOpen)for(unsigned i=0;i<5;i++){
         unsigned n=binPage+i;
