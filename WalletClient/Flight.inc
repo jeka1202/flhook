@@ -55,6 +55,10 @@ static void FlyOpen(){
 static void FlyUpdate(){
     bool flight=!*reinterpret_cast<const unsigned*>(0x66873c);
     bool pressed=flyEdge.Poll(OwnForeground(),(GetAsyncKeyState(VK_F9)&0x8000)!=0,GetTickCount64());
+    if(flight&&!flyRoot&&wbRoot){
+        if(wbPending&&wbAction)wbUncertain=true;
+        WbCloseRequest();wbHidden.clear();wbRoot=nullptr;wbActive=false;wbRefresh=false;wbValid=false;wbExit=false;
+    }
     if(!flyRoot&&(!flight||!pressed))return;
     if(!flight||!(*reinterpret_cast<void**>(0x67ecac))||!FlyFind("NN_MainButton")){
         if(flyRoot)FlyClose();return;
@@ -71,6 +75,7 @@ static void __cdecl FlyFrame(double dt){
     }
     reinterpret_cast<void(__cdecl*)(double)>(0x59e080)(dt);
 }
+bool Match(uintptr_t,const unsigned char*,size_t);
 static bool FlySupported(){
     static const unsigned char sFind[]={0x53,0x56,0x8b,0x35,0xe8,0xdb,0x67,0x00,0x85,0xf6,0x57,0x74};
     static const unsigned char sCreate[]={0x53,0x55,0x8b,0x6c,0x24,0x10,0x33,0xdb,0x56,0x33,0xc0,0x3b};

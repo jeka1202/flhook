@@ -362,7 +362,7 @@ static bool WbPre(void* self){
     if(wbActive){WbProcess();return true;}
     return false;
 }
-static bool WbOwnsLeft(void* self){return wbActive&&wbRoot&&self&&Read<void*>(self,0x360)==wbRoot&&self==Read<void*>(wbRoot,0x974);}
+static bool WbOwnsLeft(void* self){return !flyRoot&&wbActive&&wbRoot&&self&&Read<void*>(self,0x360)==wbRoot&&self==Read<void*>(wbRoot,0x974);}
 static bool WbTest(){
     unsigned long long n=0;
     for(int i=0;i<21;i++){
