@@ -308,7 +308,7 @@ public sealed class WalletBank : Plugin {
             ledger=new WalletBankLedger(path);
             RecoverOnStartup();
             foreach(var t in ledger.PeerPending())Log("Pending peer "+t.Id+" "+t.NameA+" -> "+t.NameB+" amount="+t.Amount+" native A "+t.NativeA+" -> "+t.AfterA+" native B "+t.NativeB+" -> "+t.AfterB);
-            Log("Wallet.NET v0.5 bank ready. Pending operations: "+ledger.PendingAll().Length+"; peer: "+ledger.PeerPending().Length);
+            Log("Wallet.NET v0.5.1 bank ready. Pending operations: "+ledger.PendingAll().Length+"; peer: "+ledger.PeerPending().Length);
             return true;
         }catch(Exception e){Disable("journal open failed; restore existing journal or enable auto_initialize only on a verified first install: "+e.Message);return false;}
     }
@@ -481,19 +481,49 @@ public sealed class WalletBank : Plugin {
     private static void Frame(Player p,string req,string type,params string[] fields){
         p.SendXml("<TEXT>WB4|"+req+"|"+type+(fields.Length==0?"":"|"+String.Join("|",fields))+"</TEXT>");
     }
+    // Only cache slot numbers. Re-resolve names and account keys on every page.
+    private readonly HashSet<uint> onlineSlots=new HashSet<uint>();
+    private long nextDiscovery;
     private void UiPage(Player p,string req,int page){
         var id=GetIdentity(p,true);
-        var pilots=new List<KeyValuePair<PlayerInfo,Identity>>();
-        foreach(var info in Server.Players){
-            if(info.Id==p.Id||info.Id<1||info.Id>249)continue;
-            try{var other=GetIdentity(Server.GetPlayer(info.Id),false);if(other.Key!=id.Key)pilots.Add(new KeyValuePair<PlayerInfo,Identity>(info,other));}catch{}
+        var pilots=new List<KeyValuePair<uint,Identity>>();
+        int listed=0;
+        try{
+            foreach(var info in Server.Players){
+                if(info.Id>=1&&info.Id<=249){onlineSlots.Add(info.Id);listed++;}
+            }
+        }catch(Exception ex){Log("WB51 Players: "+ex.GetType().Name);}
+        long now=clock.ElapsedMilliseconds;
+        if(now>=nextDiscovery){
+            nextDiscovery=now+15000;
+            for(uint slot=1;slot<=249;slot++){
+                try{
+                    if(!Server.GetPlayer(slot).InCharacterMenu)onlineSlots.Add(slot);
+                    else onlineSlots.Remove(slot);
+                }catch(GameApiException){onlineSlots.Remove(slot);}
+            }
         }
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        seen.Add(id.Key);
+        int rejected=0;
+        foreach(uint slot in new List<uint>(onlineSlots)){
+            if(slot==p.Id)continue;
+            try{
+                var other=GetIdentity(Server.GetPlayer(slot),false);
+                if(seen.Add(other.Key))pilots.Add(new KeyValuePair<uint,Identity>(slot,other));
+                else {rejected++;Log("WB51 duplicate identity slot="+slot);}
+            }catch(Exception ex){
+                rejected++;
+                Log("WB51 recipient slot="+slot+" skipped: "+ex.GetType().Name+" "+(ex is InvalidOperationException||ex is GameApiException?ex.Message:""));
+            }
+        }
+        Log("WB51 requester="+p.Id+" listed="+listed+" active="+onlineSlots.Count+" recipients="+pilots.Count+" rejected="+rejected+" page="+page);
         pilots.Sort((a,b)=>StringComparer.OrdinalIgnoreCase.Compare(a.Value.Name,b.Value.Name));
         int from=page*5,count=Math.Max(0,Math.Min(5,pilots.Count-from));
         Frame(p,req,"BAL",p.Cash.ToString(Inv),ledger.Balance(id.Key).ToString(Inv),id.Key,ledger.Locked(id.Key)?"1":"0",page.ToString(Inv),pilots.Count>from+count?"1":"0",count.ToString(Inv));
         for(int i=0;i<count;i++){
             var row=pilots[from+i];
-            Frame(p,req,"ROW",row.Key.Id.ToString(Inv),row.Value.Key,B64(row.Value.Name));
+            Frame(p,req,"ROW",row.Key.ToString(Inv),row.Value.Key,B64(row.Value.Name));
         }
         foreach(string line in ledger.Recent(id.Key))Frame(p,req,"HIST",B64(line));
         Frame(p,req,"END",count.ToString(Inv));
@@ -595,6 +625,10 @@ public sealed class WalletBank : Plugin {
         foreach(uint id in expired)quotes.Remove(id);
     }
     public override void OnEvent(GameEvent e){
+        if(e.ClientId>0&&e.ClientId<=249){
+            if(e.Type==EventType.Disconnect||e.Type==EventType.Connect)onlineSlots.Remove(e.ClientId);
+            if(e.Type==EventType.CharacterSelect||e.Type==EventType.BaseEnter||e.Type==EventType.PlayerLaunch)onlineSlots.Add(e.ClientId);
+        }
         switch(e.Type){
             case EventType.Connect:case EventType.Disconnect:case EventType.Login:case EventType.CharacterSelect:
             case EventType.CharacterCreated:case EventType.CharacterDestroyed:case EventType.BaseExit:case EventType.PlayerLaunch:
