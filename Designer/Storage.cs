@@ -16,14 +16,16 @@ sealed class Storage {
  internal int source,target=1,offset,first;
  internal Stack chosen;
  internal List<Stack> Current {get{return cargo[source];}}
- internal int Used {get{return cargo[0].Sum(a=>a.qty*a.volume);}}
- internal int Max {get{return chosen==null?0:target==0?Math.Min(chosen.qty,(Limit-Used)/chosen.volume):chosen.qty;}}
- public Storage(string[] names){
+ readonly int pilot;
+ internal int Used {get{return pilot<0?0:cargo[pilot].Sum(a=>a.qty*a.volume);}}
+ internal int Max {get{return chosen==null||target<0?0:target==pilot?Math.Min(chosen.qty,(Limit-Used)/chosen.volume):chosen.qty;}}
+ public Storage(string[] names,int ship,int depot){
+  pilot=ship;
   locations=names;cargo=names.Select(n=>new List<Stack>()).ToArray();
-  cargo[0].Add(new Stack("Water",15,1));cargo[0].Add(new Stack("Oxygen",10,2));
+  if(ship>=0){cargo[ship].Add(new Stack("Water",15,1));cargo[ship].Add(new Stack("Oxygen",10,2));}
   string[] goods={"Food","Copper","Gold","Silver","Diamonds","Polymers","Artifacts","Luxury goods","Optics","Engine parts","Robots","Niobium","Cobalt","Helium","Scrap","Steel","Titanium","Beryllium","Pharmacies","Fertilizer","Platinum","Consumer goods","Machinery","Textiles","Hydrogen","Boron","Bauxite","Construction","Crystals","Neon","Silicon","Ceramics","Aluminium","Minerals","Chemicals","Seeds","Fruit","Batteries","Ice"};
-  for(int i=0;i<goods.Length;i++)cargo[1].Add(new Stack(goods[i],100+i,1+i%4));
-  for(int j=2;j<names.Length;j++)cargo[j].Add(new Stack("Water",j*30,1));
+  if(depot>=0)for(int i=0;i<goods.Length;i++)cargo[depot].Add(new Stack(goods[i],100+i,1+i%4));
+  for(int j=0;j<names.Length;j++)if(j!=ship&&j!=depot)cargo[j].Add(new Stack("Water",Math.Max(1,j)*30,1));
  }
  internal void Select(int n){
   if(n==source)return;
@@ -45,50 +47,67 @@ partial class Editor {
  Rectangle[] cells;
  int rows,columns;
  Rectangle area;
- Item panel,combo,capacity,send,goodsBar,placesBar;
- string Hint(){return "Тестовые данные   •   "+store.locations[store.source]+" → "+store.locations[store.target]+"   •   Трюм "+store.Used+" / 100   •   Выберите груз и нажмите TRANSFER";}
+ Item space,combo,capacity,send,goodsBar,placesBar;
+ List<Item> menus;
+ int firstContainer;
+ Rectangle Rect(Item i){return i==null?Rectangle.Empty:p.Box(i);}
+ string ToName(){return store.target<0?"—":store.locations[store.target];}
+ string Hint(){return "Симуляция  /  "+space.Name+"   •   "+store.locations[store.source]+" → "+ToName()+"   •   Колесо мыши прокручивает грузы";}
+ IEnumerable<int> Options(Item menu,bool dest){
+  for(int n=0;n<places.Count;n++)
+   if((!dest||n!=store.source)&&(menu==null||menu.Links==null||menu.Links.Contains(places[n].Name)))yield return n;
+ }
+ void ChangeSource(int n){
+  store.Select(n);
+  var targets=Options(combo,true);
+  if(!targets.Contains(store.target))store.target=targets.DefaultIfEmpty(-1).First();
+  info.Text=Hint();canvas.Invalidate();
+ }
  void StartPreview(){
   store=null;canvas.Invalidate();
   if(!preview.Checked){SelectItem(selected);return;}
-  panel=p.Find("Window1");combo=p.Find("ComboBox1");capacity=p.Find("ProgressBar1");send=p.Find("Button4");goodsBar=p.Find("ScrollBar1");placesBar=p.Find("ScrollBar2");
-  var a=p.Find("AssetSlot1");var b=p.Find("AssetSlot4");var c=p.Find("AssetSlot2");
-  places=p.Items.Where(i=>i.Type==Kind.Button&&i.Parent=="Window1"&&p.Shown(i)&&(i.Name=="PILOT"||i.Name=="Button1"||i.Text.StartsWith("CONTAINER",StringComparison.OrdinalIgnoreCase))).OrderBy(i=>i.Name=="PILOT"?0:i.Name=="Button1"?1:2).ThenBy(i=>i.Y).ToList();
-  if(new[]{panel,combo,capacity,send,goodsBar,placesBar,a,b,c}.Any(i=>i==null||!p.Shown(i))||places.Count<2||places[0].Name!="PILOT"||places[1].Name!="Button1"||combo.Type!=Kind.ComboBox)return;
-  Rectangle r=p.Box(a);int dx=p.Box(b).X-r.X,dy=p.Box(c).Y-r.Y;
-  if(dx<r.Width||dy<r.Height)return;
-  columns=Math.Min(12,1+(p.Box(goodsBar).Left-r.Right)/dx);
-  rows=Math.Min(24,1+(p.Box(panel).Bottom-12-r.Bottom)/dy);
-  if(columns<1||rows<1)return;
-  cells=Enumerable.Range(0,rows*columns).Select(j=>new Rectangle(r.X+j%columns*dx,r.Y+j/columns*dy,r.Width,r.Height)).ToArray();
-  area=Rectangle.Union(cells.First(),cells.Last());
-  store=new Storage(places.Select(i=>i.Text).ToArray());info.Text=Hint();
+  var fields=p.Items.Where(t=>t.Type==Kind.AssetSpace&&p.Shown(t)).ToArray();
+  space=fields.FirstOrDefault(t=>selected!=null&&(t==selected||t.Name==selected.Space))??fields.FirstOrDefault();
+  if(space==null)return;
+  var links=p.Items.Where(t=>t.Space==space.Name&&p.Shown(t)).ToList();
+  combo=links.Find(t=>t.Role==LinkRole.Destination);send=links.Find(t=>t.Role==LinkRole.Transfer);
+  capacity=links.Find(t=>t.Role==LinkRole.Capacity);goodsBar=links.Find(t=>t.Role==LinkRole.AssetsScroll);placesBar=links.Find(t=>t.Role==LinkRole.ContainersScroll);
+  menus=links.FindAll(t=>t.Role==LinkRole.SourceMenu);
+  places=links.Where(t=>t.Location()).OrderBy(t=>t.Role).ThenBy(t=>p.Box(t).Y).ToList();
+  if(places.Count==0){info.Text="Выберите кнопку и привяжите её к "+space.Name+" через «Привязки».";return;}
+  firstContainer=places.FindIndex(t=>t.Role==LinkRole.Container);
+  area=p.Box(space);cells=Slots(space,area,out columns,out rows);
+  store=new Storage(places.Select(i=>String.IsNullOrWhiteSpace(i.Text)?i.Name:i.Text).ToArray(),places.FindIndex(t=>t.Role==LinkRole.Pilot),places.FindIndex(t=>t.Role==LinkRole.Storage));
+  ChangeSource(0);
  }
  int LastRow(){return Math.Max(0,(store.Current.Count+columns-1)/columns-rows);}
- int VisiblePlaces(){return Math.Max(1,(p.Box(placesBar).Bottom-p.Box(places[2]).Top)/44);}
- int LastPlace(){return places.Count<=2?0:Math.Max(0,places.Count-2-VisiblePlaces());}
+ int VisiblePlaces(){return placesBar==null||firstContainer<0?places.Count:Math.Max(1,(Rect(placesBar).Bottom-Rect(places[firstContainer]).Top)/(Rect(places[firstContainer]).Height+12));}
+ int LastPlace(){return firstContainer<0?0:Math.Max(0,places.Count-firstContainer-VisiblePlaces());}
  Rectangle Place(int n){
-  if(n<2)return p.Box(places[n]);
-  if(n<2+store.first||n>=2+store.first+VisiblePlaces())return Rectangle.Empty;
-  Rectangle r=p.Box(places[2]);r.Offset(0,44*(n-2-store.first));return r;
+  if(n<firstContainer||firstContainer<0||placesBar==null)return Rect(places[n]);
+  if(n<firstContainer+store.first||n>=firstContainer+store.first+VisiblePlaces())return Rectangle.Empty;
+  Rectangle r=Rect(places[firstContainer]);r.Offset(0,(r.Height+12)*(n-firstContainer-store.first));return r;
  }
  void ScrollStorage(Point pt,int dir){
   if(store==null)return;
-  Rectangle bar=p.Box(placesBar);
-  if(pt.X<=bar.Right)store.first=Math.Max(0,Math.Min(LastPlace(),store.first+dir));
-  else store.offset=Math.Max(0,Math.Min(LastRow(),store.offset+dir));
+  if(placesBar!=null&&(Rect(placesBar).Contains(pt)||places.Any(x=>x.Role==LinkRole.Container&&Place(places.IndexOf(x)).Contains(pt))))store.first=Math.Max(0,Math.Min(LastPlace(),store.first+dir));
+  else if(area.Contains(pt)||Rect(goodsBar).Contains(pt))store.offset=Math.Max(0,Math.Min(LastRow(),store.offset+dir));
   canvas.Invalidate();
  }
- void ChooseDestination(Point at){
+ void Choose(Item anchor,bool dest){
+  var options=Options(anchor,dest).ToArray();
+  if(options.Length==0){info.Text="Нет доступных пунктов. Проверьте привязки.";return;}
   var menu=new ContextMenuStrip();
-  for(int j=0;j<places.Count;j++)if(j!=store.source){
+  foreach(int j in options){
    int index=j;
-   var option=new ToolStripMenuItem(store.locations[j]){Checked=j==store.target};
-   option.Click+=delegate{store.target=index;info.Text=Hint();canvas.Invalidate();};menu.Items.Add(option);
+   var option=new ToolStripMenuItem(store.locations[j]){Checked=j==(dest?store.target:store.source)};
+   option.Click+=delegate{if(dest)store.target=index;else ChangeSource(index);info.Text=Hint();canvas.Invalidate();};menu.Items.Add(option);
   }
   menu.Closed+=delegate{BeginInvoke(new Action(menu.Dispose));};
-  menu.Show(canvas,at);
+  var r=Rect(anchor);menu.Show(canvas,new Point((int)(r.Left*sx),(int)(r.Bottom*sy)));
  }
  void Transfer(){
+  if(store.target<0){info.Text="Нет доступного назначения.";return;}
   if(store.chosen==null){info.Text="Сначала выберите груз в сетке.";return;}
   if(store.Max==0){info.Text="В трюме недостаточно свободного места.";return;}
   using(var f=new Form{Text="TRANSFER  /  "+store.chosen.name,ClientSize=new Size(360,124),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
@@ -106,12 +125,13 @@ partial class Editor {
  void StorageClick(Point pt){
   if(store==null)return;
   info.Text=Hint();
-  for(int n=0;n<places.Count;n++)if(Place(n).Contains(pt)){store.Select(n);info.Text=Hint();canvas.Invalidate();return;}
-  Rectangle r=p.Box(combo);
-  if(r.Contains(pt)){ChooseDestination(new Point((int)(r.Left*sx),(int)(r.Bottom*sy)));return;}
-  if(p.Box(send).Contains(pt))Transfer();
-  else if(p.Box(goodsBar).Contains(pt)||p.Box(placesBar).Contains(pt)){
-   bool goods=p.Box(goodsBar).Contains(pt);r=p.Box(goods?goodsBar:placesBar);
+  for(int n=0;n<places.Count;n++)if(Place(n).Contains(pt)){ChangeSource(n);return;}
+  foreach(var button in menus)if(Rect(button).Contains(pt)){Choose(button,false);return;}
+  Rectangle r=Rect(combo);
+  if(r.Contains(pt)){Choose(combo,true);return;}
+  if(Rect(send).Contains(pt))Transfer();
+  else if(Rect(goodsBar).Contains(pt)||Rect(placesBar).Contains(pt)){
+   bool goods=Rect(goodsBar).Contains(pt);r=p.Box(goods?goodsBar:placesBar);
    int pos=(int)Math.Round((pt.Y-r.Y)*(goods?LastRow():LastPlace())/(r.Height-1.0));
    if(goods)store.offset=pos;else store.first=pos;
   }else{
@@ -121,7 +141,7 @@ partial class Editor {
   }
   canvas.Invalidate();
  }
- bool Dynamic(Item i){return store!=null&&(places.Contains(i)||i==send||i==combo||i==capacity||i==goodsBar||i==placesBar||(i.Parent=="Window1"&&i.Type==Kind.AssetSlot));}
+ bool Dynamic(Item i){return store!=null&&(places.Contains(i)||i==send||i==combo||i==capacity||i==goodsBar||i==placesBar||i==space||menus.Contains(i));}
  void StorageDraw(Graphics g){
   if(store==null)return;
   Action<Item,Rectangle,string,bool> box=(i,r,t,active)=>{
@@ -130,16 +150,22 @@ partial class Editor {
    Caption(g,i,t,r,active?Brushes.Gold:Brushes.LightBlue);
   };
   for(int n=0;n<places.Count;n++)box(places[n],Place(n),places[n].Text,store.source==n);
-  box(send,p.Box(send),"TRANSFER",false);box(combo,p.Box(combo),store.locations[store.target]+"  ▼",false);
-  var rect=p.Box(capacity);g.DrawRectangle(Pens.LightBlue,rect);
+  foreach(var menu in menus)box(menu,Rect(menu),menu.Text+" ▼",false);
+  if(send!=null)box(send,Rect(send),send.Text,false);
+  if(combo!=null)box(combo,Rect(combo),ToName()+"  ▼",false);
+  g.FillRectangle(Brushes.MidnightBlue,area);g.DrawRectangle(Pens.SteelBlue,area);
+  Rectangle rect;
+  if(capacity!=null){
+  rect=p.Box(capacity);g.DrawRectangle(Pens.LightBlue,rect);
   g.FillRectangle(store.Used==100?Brushes.Firebrick:Brushes.Teal,rect.X,rect.Y,rect.Width*store.Used/100,rect.Height);
-  Caption(g,capacity,"PILOT  "+store.Used+" / 100",rect,Brushes.White);
+  Caption(g,capacity,"PILOT  "+store.Used+" / 100",rect,Brushes.White);}
+  if(store.Current.Count==0)Caption(g,space,"EMPTY",area,Brushes.LightBlue);
   for(int j=0;j<cells.Length;j++){
    var a=store.Current.ElementAtOrDefault(store.offset*columns+j);if(a==null)break;
-   box(p.Find("AssetSlot1"),cells[j],a.name+"  × "+a.qty,a==store.chosen);
+   box(space,cells[j],a.name+"  × "+a.qty,a==store.chosen);
   }
   foreach(var bar in new[]{goodsBar,placesBar}){
-   rect=p.Box(bar);g.DrawRectangle(Pens.LightBlue,rect);
+   if(bar==null)continue;rect=p.Box(bar);g.DrawRectangle(Pens.LightBlue,rect);
    int max=bar==goodsBar?LastRow():LastPlace(),pos=bar==goodsBar?store.offset:store.first;
    int h=max==0?rect.Height:Math.Min(36,rect.Height);
    g.FillRectangle(max==0?Brushes.DarkSlateGray:Brushes.LightBlue,rect.X,rect.Y+pos*(rect.Height-h)/Math.Max(1,max),rect.Width,h);

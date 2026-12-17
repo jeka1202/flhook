@@ -40,7 +40,9 @@
    "OnClick": null,
    "OnChange": null,
    "Notes": null,
-   "Percent": 35
+   "Percent": 35,
+   "Space": "Cargo",
+   "Role": 1
   },
   {
    "Name": "Button1",
@@ -60,7 +62,9 @@
    "OnClick": null,
    "OnChange": null,
    "Notes": null,
-   "Percent": 35
+   "Percent": 35,
+   "Space": "Cargo",
+   "Role": 2
   },
   {
    "Name": "Separator1",
@@ -100,7 +104,9 @@
    "OnClick": null,
    "OnChange": null,
    "Notes": null,
-   "Percent": 35
+   "Percent": 35,
+   "Space": "Cargo",
+   "Role": 7
   },
   {
    "Name": "ScrollBar2",
@@ -120,127 +126,9 @@
    "OnClick": null,
    "OnChange": null,
    "Notes": null,
-   "Percent": 35
-  },
-  {
-   "Name": "AssetSlot1",
-   "Type": 11,
-   "X": 205,
-   "Y": 65,
-   "Width": 150,
-   "Height": 32,
-   "Parent": "Window1",
-   "Text": "AssetSlot",
-   "FontSize": 14,
-   "RGB": "ACEAFF",
-   "Alignment": 1,
-   "Visible": true,
-   "Opacity": 100,
-   "Resource": null,
-   "OnClick": null,
-   "OnChange": null,
-   "Notes": null,
-   "Percent": 35
-  },
-  {
-   "Name": "AssetSlot2",
-   "Type": 11,
-   "X": 205,
-   "Y": 110,
-   "Width": 150,
-   "Height": 32,
-   "Parent": "Window1",
-   "Text": "AssetSlot",
-   "FontSize": 14,
-   "RGB": "ACEAFF",
-   "Alignment": 1,
-   "Visible": true,
-   "Opacity": 100,
-   "Resource": null,
-   "OnClick": null,
-   "OnChange": null,
-   "Notes": null,
-   "Percent": 35
-  },
-  {
-   "Name": "AssetSlot3",
-   "Type": 11,
-   "X": 205,
-   "Y": 155,
-   "Width": 150,
-   "Height": 32,
-   "Parent": "Window1",
-   "Text": "AssetSlot",
-   "FontSize": 14,
-   "RGB": "ACEAFF",
-   "Alignment": 1,
-   "Visible": true,
-   "Opacity": 100,
-   "Resource": null,
-   "OnClick": null,
-   "OnChange": null,
-   "Notes": null,
-   "Percent": 35
-  },
-  {
-   "Name": "AssetSlot4",
-   "Type": 11,
-   "X": 365,
-   "Y": 65,
-   "Width": 150,
-   "Height": 32,
-   "Parent": "Window1",
-   "Text": "AssetSlot",
-   "FontSize": 14,
-   "RGB": "ACEAFF",
-   "Alignment": 1,
-   "Visible": true,
-   "Opacity": 100,
-   "Resource": null,
-   "OnClick": null,
-   "OnChange": null,
-   "Notes": null,
-   "Percent": 35
-  },
-  {
-   "Name": "AssetSlot5",
-   "Type": 11,
-   "X": 525,
-   "Y": 65,
-   "Width": 150,
-   "Height": 32,
-   "Parent": "Window1",
-   "Text": "AssetSlot",
-   "FontSize": 14,
-   "RGB": "ACEAFF",
-   "Alignment": 1,
-   "Visible": true,
-   "Opacity": 100,
-   "Resource": null,
-   "OnClick": null,
-   "OnChange": null,
-   "Notes": null,
-   "Percent": 35
-  },
-  {
-   "Name": "AssetSlot6",
-   "Type": 11,
-   "X": 365,
-   "Y": 110,
-   "Width": 150,
-   "Height": 32,
-   "Parent": "Window1",
-   "Text": "AssetSlot",
-   "FontSize": 14,
-   "RGB": "ACEAFF",
-   "Alignment": 1,
-   "Visible": true,
-   "Opacity": 100,
-   "Resource": null,
-   "OnClick": null,
-   "OnChange": null,
-   "Notes": null,
-   "Percent": 35
+   "Percent": 35,
+   "Space": "Cargo",
+   "Role": 8
   },
   {
    "Name": "Button2",
@@ -260,7 +148,9 @@
    "OnClick": null,
    "OnChange": null,
    "Notes": null,
-   "Percent": 35
+   "Percent": 35,
+   "Space": "Cargo",
+   "Role": 3
   },
   {
    "Name": "Button3",
@@ -280,7 +170,9 @@
    "OnClick": null,
    "OnChange": null,
    "Notes": null,
-   "Percent": 35
+   "Percent": 35,
+   "Space": "Cargo",
+   "Role": 3
   },
   {
    "Name": "Button4",
@@ -300,7 +192,9 @@
    "OnClick": null,
    "OnChange": null,
    "Notes": null,
-   "Percent": 35
+   "Percent": 35,
+   "Space": "Cargo",
+   "Role": 5
   },
   {
    "Name": "ComboBox1",
@@ -320,7 +214,9 @@
    "OnClick": null,
    "OnChange": null,
    "Notes": null,
-   "Percent": 35
+   "Percent": 35,
+   "Space": "Cargo",
+   "Role": 4
   },
   {
    "Name": "ProgressBar1",
@@ -340,7 +236,44 @@
    "OnClick": null,
    "OnChange": null,
    "Notes": "Pilot cargo used / capacity",
-   "Percent": 35
+   "Percent": 35,
+   "Space": "Cargo",
+   "Role": 6
+  },
+  {
+   "Name": "Cargo",
+   "Parent": "Window1",
+   "Type": 16,
+   "X": 205,
+   "Y": 65,
+   "Width": 470,
+   "Height": 377,
+   "Columns": 3,
+   "Gap": 10,
+   "RowHeight": 32,
+   "Text": "ASSET SPACE",
+   "Visible": true,
+   "Opacity": 100,
+   "FontSize": 13,
+   "Alignment": 1,
+   "RGB": "ACEAFF"
+  },
+  {
+   "Name": "QuickSource",
+   "Parent": "Window1",
+   "Type": 3,
+   "X": 25,
+   "Y": 370,
+   "Width": 150,
+   "Height": 32,
+   "Text": "OPEN",
+   "Visible": true,
+   "Opacity": 100,
+   "FontSize": 13,
+   "Alignment": 1,
+   "RGB": "ACEAFF",
+   "Space": "Cargo",
+   "Role": 9
   }
  ]
 }

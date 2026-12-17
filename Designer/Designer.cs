@@ -9,9 +9,9 @@ using System.Windows.Forms;
 using System.Web.Script.Serialization;
 using System.ComponentModel;
 
-public enum Kind { Window,Panel,Label,Button,TextBox,NumericBox,Slider,ScrollBar,ListBox,ComboBox,CheckBox,AssetSlot,Icon,Table,ProgressBar,Separator }
+public enum Kind { Window,Panel,Label,Button,TextBox,NumericBox,Slider,ScrollBar,ListBox,ComboBox,CheckBox,AssetSlot,Icon,Table,ProgressBar,Separator,AssetSpace }
 public enum Align { Left,Center,Right }
-public class Item {
+public partial class Item {
  public string Name {get;set;}
  public Kind Type {get;set;}
  [Category("Layout")] public int X {get;set;}
@@ -30,7 +30,7 @@ public class Item {
  [Category("Events")] public string OnChange {get;set;}
  [Category("Events")] public string Notes {get;set;}
  public int Percent {get;set;}
- public Item(){Visible=true;Opacity=100;RGB="ACEAFF";FontSize=14;Alignment=Align.Center;Percent=35;Parent="";Text="";}
+ public Item(){Columns=3;Gap=8;RowHeight=32;Visible=true;Opacity=100;RGB="ACEAFF";FontSize=14;Alignment=Align.Center;Percent=35;Parent="";Text="";}
  public override string ToString(){return Name;}
 }
 public class Project {
@@ -133,7 +133,7 @@ partial class Editor:Form {
   view.Controls.Add(canvas);
   Controls.Add(view);Controls.Add(left);Controls.Add(right);Controls.Add(bar);
   var status=new StatusStrip();status.Items.Add(info);Controls.Add(status);
-  Btn("Склад",LoadStorage);Btn("Новый",()=>Replace(new Project(),""));Btn("Банк",()=>Replace(Project.Bank(),""));
+  Btn("Привязки",BindSelected);Btn("Склад",LoadStorage);Btn("Новый",()=>Replace(new Project(),""));Btn("Банк",()=>Replace(Project.Bank(),""));
   Btn("Открыть",OpenFile);Btn("Сохранить",()=>Write(false));Btn("Копия файла",()=>Write(true));
   Btn("↶",()=>History(undo,redo));Btn("↷",()=>History(redo,undo));Btn("Дубль",Duplicate);Btn("Удалить",Remove);
   Btn("↑",()=>Layer(1));Btn("↓",()=>Layer(-1));
@@ -155,7 +155,11 @@ partial class Editor:Form {
   tree.AfterSelect+=(s,e)=>{if(!busy)SelectItem(e.Node.Tag as Item);};
   grid.PropertyValueChanged+=(s,e)=>{
    if(e.ChangedItem.PropertyDescriptor.Name=="Name")
-    foreach(var i in p.Items)if(i.Parent==(string)e.OldValue)i.Parent=selected.Name;
+    foreach(var i in p.Items){if(i.Parent==(string)e.OldValue)i.Parent=selected.Name;i.Retarget((string)e.OldValue,selected.Name);}
+   if(e.ChangedItem.PropertyDescriptor.Name=="Type"){
+    foreach(var x in p.Items)x.Retarget(selected.Name,null);
+    selected.Unlink();
+   }
    Commit();
   };
   FormClosing+=(s,e)=>{e.Cancel=!Discard();};
@@ -189,7 +193,7 @@ partial class Editor:Form {
   var map=p.Items.ToDictionary(i=>i.Name,i=>new TreeNode(i.Name){Tag=i,Name=i.Name});
   foreach(var i in p.Items)(String.IsNullOrEmpty(i.Parent)?tree.Nodes:map[i.Parent].Nodes).Add(map[i.Name]);
   tree.ExpandAll();tree.EndUpdate();busy=false;
-  Text="FLNativeUI Designer 0.2   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
+  Text="FLNativeUI Designer 0.3   /   "+(path==""?"Без имени":Path.GetFileName(path))+(saved==last?"":" *");
   SelectItem(selected);
  }
  void Commit(){
@@ -217,7 +221,7 @@ partial class Editor:Form {
  }
  bool Write(bool copy){
   string file=path;
-  if(copy||file=="")using(var d=new SaveFileDialog{Filter="FLNativeUI|*.flui",DefaultExt="flui",FileName=path==""?(p.Find("ComboBox1")==null?"PilotBank.flui":"MyStorage.flui"):Path.GetFileName(path)}){
+  if(copy||file=="")using(var d=new SaveFileDialog{Filter="FLNativeUI|*.flui",DefaultExt="flui",FileName=path==""?(!p.Items.Any(z=>z.Type==Kind.AssetSpace)?"PilotBank.flui":"MyStorage.flui"):Path.GetFileName(path)}){
    if(d.ShowDialog()!=DialogResult.OK)return false;file=d.FileName;
   }
   try{
@@ -231,19 +235,20 @@ partial class Editor:Form {
   if(preview.Checked)return;
   bool panel=k==Kind.Panel||k==Kind.Window;
   var parent=panel?null:p.Items.LastOrDefault(i=>(i.Type==Kind.Panel||i.Type==Kind.Window)&&p.Shown(i)&&p.Box(i).Contains(pt));
-  int w=panel?240:k==Kind.ScrollBar?14:150,h=panel?180:k==Kind.Separator?4:k==Kind.Table||k==Kind.ListBox||k==Kind.ScrollBar?100:32;
+  int w=k==Kind.AssetSpace?360:panel?240:k==Kind.ScrollBar?14:150,h=k==Kind.AssetSpace?220:panel?180:k==Kind.Separator?4:k==Kind.Table||k==Kind.ListBox||k==Kind.ScrollBar?100:32;
   Rectangle r=parent==null?Rectangle.Empty:p.Box(parent);
   selected=p.Add(k,Unique(k),parent==null?"":parent.Name,Math.Max(0,Math.Min(800-w,Snap(pt.X))-r.X),Math.Max(0,Math.Min(600-h,Snap(pt.Y))-r.Y),w,h,k==Kind.Table?"A|B;1|2":k==Kind.ListBox?"One;Two;Three":k.ToString());
   Commit();
  }
  void Duplicate(){
   if(selected==null)return;
-  var j=new JavaScriptSerializer();var i=j.Deserialize<Item>(j.Serialize(selected));i.Name=Unique(i.Type);
+  var j=new JavaScriptSerializer();var i=j.Deserialize<Item>(j.Serialize(selected));i.Name=Unique(i.Type);if(i.Role!=LinkRole.Container&&i.Role!=LinkRole.Storage&&i.Role!=LinkRole.SourceMenu)i.Unlink();
   var r=p.Box(i);i.X+=Math.Min(10,800-r.Right);i.Y+=Math.Min(10,600-r.Bottom);p.Items.Add(i);selected=i;Commit();
  }
  void Remove(){
   if(selected==null)return;
   if(p.Items.Any(i=>i.Parent==selected.Name)){MessageBox.Show("Сначала перенесите или удалите дочерние элементы.");return;}
+  foreach(var x in p.Items)x.Retarget(selected.Name,null);
   p.Items.Remove(selected);selected=null;Commit();
  }
  void Layer(int delta){
@@ -304,6 +309,11 @@ partial class Editor:Form {
    using(var fill=new SolidBrush(Color.FromArgb(alpha*9/10,20,19,57)))
    using(var edge=new Pen(Color.FromArgb(alpha,35,190,222),1.5f)){
     switch(i.Type){
+     case Kind.AssetSpace:
+      g.FillRectangle(fill,r);g.DrawRectangle(edge,x,y,w-1,h-1);
+      int cols,lines;
+      foreach(var slot in Slots(i,r,out cols,out lines))g.DrawRectangle(edge,slot.X,slot.Y,slot.Width-1,slot.Height-1);
+      Caption(g,i,"ASSET SPACE  /  "+cols+" × "+lines,r,b);break;
      case Kind.Panel:case Kind.Window:
       int d=Math.Min(10,Math.Min(w,h)/3);
       Point[] a={new Point(x,y+d),new Point(x+d,y),new Point(u-d,y),new Point(u,y+d),new Point(u,v-d),new Point(u-d,v),new Point(x+d,v),new Point(x,v-d)};
@@ -342,6 +352,7 @@ partial class Editor:Form {
    g.Restore(state);
   }
   if(preview.Checked){StorageDraw(g);return;}
+  Guide(g);
   if(snap.Checked)using(var dot=new SolidBrush(Color.FromArgb(60,134,203,255)))
    for(int x=0;x<800;x+=10)for(int y=0;y<600;y+=10)g.FillRectangle(dot,x,y,1,1);
   if(selected!=null){
@@ -369,6 +380,24 @@ partial class Editor:Form {
    Check(e.store.Move(60)&&e.store.Count("Water")==165&&layout==e.p.Save());
    e.store.Select(1);
    using(var img=new Bitmap(800,600)){using(var g=Graphics.FromImage(img))e.Draw(g);img.Save("StoragePreview.png");}
+   var custom=new Project();
+   custom.Add(Kind.AssetSpace,"Bay","",220,30,380,260,"");
+   var ship=custom.Add(Kind.Button,"MyShip","",10,10,100,32,"SHIP");
+   ship.Role=LinkRole.Pilot;ship.Space="Bay";
+   var depot=custom.Add(Kind.Button,"Depot","",10,60,100,32,"BASE");
+   depot.Role=LinkRole.Storage;depot.Space="Bay";
+   var bin=custom.Add(Kind.Button,"Bag","",10,100,100,32,"BAG");
+   bin.Role=LinkRole.Container;bin.Space="Bay";
+   var menu=custom.Add(Kind.Button,"Choose","",10,150,120,32,"OPEN");
+   menu.Role=LinkRole.SourceMenu;menu.Space="Bay";menu.Links=new[]{"Bag"};
+   var target=custom.Add(Kind.ComboBox,"Destination","",10,200,140,32,"");
+   target.Role=LinkRole.Destination;target.Space="Bay";target.Links=new[]{"Depot"};
+   bin.Name="NewBag";foreach(var item in custom.Items)item.Retarget("Bag",bin.Name);
+   e.ResetProject(Project.Load(custom.Save()),"");e.preview.Checked=true;
+   Check(e.store!=null&&e.store.target==1&&e.Options(e.p.Find("Choose"),false).SequenceEqual(new[]{2}));
+   e.StorageClick(new Point(30,72));Check(e.store.source==1&&e.store.target==-1);
+   e.ChangeSource(2);Check(e.store.source==2&&e.store.target==1);
+   using(var pic=new Bitmap(800,600))using(var gg=Graphics.FromImage(pic))e.Draw(gg);
    e.ResetProject(Project.Bank(),"");
    string s=e.p.Save();File.WriteAllText("PilotBank.flui",s,new UTF8Encoding(false));
    var q=Project.Load(File.ReadAllText("PilotBank.flui"));
@@ -390,7 +419,7 @@ partial class Editor:Form {
    e.History(e.redo,e.undo);Check(e.p.Find("Deposit").X==50);
    e.ResetProject(new Project(),"");
    foreach(Kind k in Enum.GetValues(typeof(Kind)))e.Add(k,new Point(100,100));
-   Check(e.p.Items.Count==16);e.Duplicate();Check(e.p.Items.Count==17);e.Remove();Check(e.p.Items.Count==16);
+   Check(e.p.Items.Count==17);e.Duplicate();Check(e.p.Items.Count==18);e.Remove();Check(e.p.Items.Count==17);
    using(var img=new Bitmap(800,600))using(var g=Graphics.FromImage(img))e.Draw(g);
    e.ResetProject(Project.Bank(),"");
   }
