@@ -311,9 +311,9 @@ partial class Editor:Form {
     switch(i.Type){
      case Kind.AssetSpace:
       g.FillRectangle(fill,r);g.DrawRectangle(edge,x,y,w-1,h-1);
-      int cols,lines;
-      foreach(var slot in Slots(i,r,out cols,out lines))g.DrawRectangle(edge,slot.X,slot.Y,slot.Width-1,slot.Height-1);
-      Caption(g,i,"ASSET SPACE  /  "+cols+" × "+lines,r,b);break;
+      int slotColumns,lines;
+      foreach(var slot in Slots(i,r,out slotColumns,out lines))g.DrawRectangle(edge,slot.X,slot.Y,slot.Width-1,slot.Height-1);
+      Caption(g,i,"ASSET SPACE  /  "+slotColumns+" × "+lines,r,b);break;
      case Kind.Panel:case Kind.Window:
       int d=Math.Min(10,Math.Min(w,h)/3);
       Point[] a={new Point(x,y+d),new Point(x+d,y),new Point(u-d,y),new Point(u,y+d),new Point(u,v-d),new Point(u-d,v),new Point(x+d,v),new Point(x,v-d)};
