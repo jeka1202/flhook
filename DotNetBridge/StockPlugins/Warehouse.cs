@@ -246,12 +246,47 @@ public sealed class Warehouse : Plugin {
     }
     // Keep the normal SHA256 account key for compartment zero. Suffixes
     // cannot overlap a real account hash. Never accept an owner from the wire.
+    private static readonly object binLock=new object();
+    private static string BinFile(string owner){
+        if(owner.Length!=64||!Array.TrueForAll(owner.ToCharArray(),c=>Uri.IsHexDigit(c)))throw new ArgumentException("Invalid account");
+        return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Data","Economy","Containers",owner+".txt");
+    }
+    internal static string[] BinNames(string owner){
+        string file=BinFile(owner);
+        if(!File.Exists(file))return new[]{"STORAGE","CONTAINER 1","CONTAINER 2","CONTAINER 3"};
+        var names=File.ReadAllLines(file,Encoding.UTF8);
+        if(names.Length<4||names.Length>12||names[0]!="STORAGE")throw new InvalidOperationException("Check container metadata");
+        return names;
+    }
+    internal static int EditBin(string owner,int index,string name){
+        lock(binLock){
+            var names=BinNames(owner);
+            name=name.Trim();
+            if(name.Length<1||name.Length>16||!Array.TrueForAll(name.ToCharArray(),c=>Char.IsLetterOrDigit(c)||" _-".IndexOf(c)>=0))
+                throw new ArgumentException("Use 1-16 letters, numbers, spaces, _ or -");
+            if(index==-1){
+                index=names.Length;
+                if(index>=12)throw new InvalidOperationException("Maximum 11 containers");
+                Array.Resize(ref names,index+1);
+            }
+            if(index<1||index>=names.Length)throw new ArgumentException("Unknown container");
+            for(int j=0;j<names.Length;j++)if(j!=index&&String.Equals(names[j],name,StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Name already used");
+            names[index]=name;
+            string file=BinFile(owner),temp=file+"."+Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            try{
+                File.WriteAllLines(temp,names,Encoding.UTF8);
+                if(File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file);
+            }finally{if(File.Exists(temp))File.Delete(temp);}
+            return index;
+        }
+    }
     internal static string Compartment(string owner,int bin){
-        if(bin<0||bin>3)throw new ArgumentOutOfRangeException("bin");
+        if(bin<0||bin>11)throw new ArgumentOutOfRangeException("bin");
         return bin==0?owner:owner+":C"+Number(bin);
     }
     private bool AnyPending(string owner){
-        for(int j=0;j<=3;++j)if(store.HasPending(Compartment(owner,j)))return true;
+        int length=BinNames(owner).Length;for(int j=0;j<length;++j)if(store.HasPending(Compartment(owner,j)))return true;
         return false;
     }
     private static string Milli(double v){
@@ -670,16 +705,17 @@ public sealed class Warehouse : Plugin {
             long now=uiClock.ElapsedMilliseconds,last;
             if(uiLast.TryGetValue(p.Id,out last)&&now-last<100){Frame2(p,req,"ERROR",Enc("Request rate limit"));return;}
             uiLast[p.Id]=now;string owner=WarehouseStore.OwnerKey(p);
-            if(a[1]=="storage8"&&a.Length==5){
-                int bin=IndustryData.Int(a[2],0,3);
+            if((a[1]=="storage8"||a[1]=="storage9")&&a.Length==5){
+                var names=BinNames(owner);int bin=IndustryData.Int(a[2],0,names.Length-1);
                 string side=a[3];
                 if(side!="cargo"&&side!="local")throw new InvalidOperationException("Invalid storage side");
                 int page=IndustryData.Int(a[4],1,128);
+                if(page==1&&side=="local"&&a[1]=="storage9")Frame2(p,req,"BINS",Array.ConvertAll(names,n=>Enc(n)));
                 if(page==1)SendSpace(p,req,bin,0);
                 Snapshot2(p,req,owner,side,0,page,3,false,bin);return;
             }
             if(a[1]=="quote8"&&a.Length==5){
-                int bin=IndustryData.Int(a[2],0,3);
+                var names=BinNames(owner);int bin=IndustryData.Int(a[2],0,names.Length-1);
                 string side=a[3];uint arch=Id(a[4]);
                 if((side!="cargo"&&side!="local")||!UiCommodity(arch))throw new InvalidOperationException("Commodity only");
                 Select2(p,req,owner,side,arch,side=="local",bin,true);return;
@@ -854,7 +890,21 @@ public sealed class Warehouse : Plugin {
             string owner=WarehouseStore.OwnerKey(p);
             string[] a=(arguments??"").Split(new[]{' ','\t'},StringSplitOptions.RemoveEmptyEntries);
             string verb=a.Length==0?"help":a[0].ToLowerInvariant();
+            if(verb=="bins"){
+                var names=BinNames(owner);
+                for(int i=0;i<names.Length;i++)p.Reply(Number(i)+" - "+names[i]);
+                return true;
+            }
+            if(verb=="add"||verb=="rename"){
+                int start=verb=="add"?1:2;
+                if(a.Length<=start)throw new ArgumentException("/wh add NAME | /wh rename ID NAME");
+                string name=String.Join(" ",a,start,a.Length-start);
+                int id=EditBin(owner,start==1?-1:IndustryData.Int(a[1],1,11),name);
+                p.Reply("Container "+Number(id)+" - "+name+". Reopen F8 to refresh.");
+                return true;
+            }
             if(verb=="help"){
+                p.Reply("/wh bins | /wh add NAME | /wh rename ID NAME");
                 p.Reply("/wh cargo | list [page] | assets [page] | pending");
                 p.Reply("/wh put <commodity nickname or ID> <count|all>");
                 p.Reply("/wh get <commodity nickname or ID> <count>");
@@ -863,7 +913,7 @@ public sealed class Warehouse : Plugin {
             if(verb=="pending"&&a.Length==1){
                 var rows=store.Pending(owner);if(rows.Length==0&&!AnyPending(owner))p.Reply("No pending operations.");
                 else foreach(var x in rows)p.Reply("Pending "+x.Id+" at "+x.BaseName+" | "+x.Nickname+" x "+x.Count);
-                for(int j=1;j<=3;j++)foreach(var x in store.Pending(Compartment(owner,j)))p.Reply("Pending "+x.Id+" at "+x.BaseName+" | "+x.Nickname+" x "+x.Count);
+                for(int j=1,lastBin=BinNames(owner).Length;j<lastBin;j++)foreach(var x in store.Pending(Compartment(owner,j)))p.Reply("Pending "+x.Id+" at "+x.BaseName+" | "+x.Nickname+" x "+x.Count);
                 foreach(string x in store.PendingPurchases(owner))p.Reply("Pending purchase "+x);
                 foreach(string x in store.PendingSales(owner))p.Reply("Pending sale "+x);return true;
             }
