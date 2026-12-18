@@ -7,6 +7,8 @@ static std::wstring wbWaiting,wbRequest,wbKey,wbLocal=L"-",wbExtended=L"-",wbAmo
 static std::vector<std::wstring> wbInbox,wbHistory,wbHistStage;
 static std::vector<WbPilot> wbRows,wbStaged;
 static bool wbActive=false,wbFault=false,wbPending=false,wbAction=false,wbValid=false,wbMore=false,wbLocked=false,wbBegin=false,wbUncertain=false;
+static bool wbServer7=false;
+static unsigned wbSkipped=0;
 static bool wbFromBank=false,wbToBank=true,wbConfirm=false,wbRefresh=false;
 static int wbPage=0,wbSelected=-1,wbCount=0;
 static ULONGLONG wbAt=0,wbRefreshAt=0,wbConfirmAt=0,wbClickAt=0;
@@ -46,7 +48,7 @@ static bool WbSend(const std::wstring& args,bool act){
 }
 static void WbPage(int page){
     if(wbPending||wbUncertain||page<0||page>49)return;
-    wbPage=page;wbSelected=-1;wbRows.clear();WbSend(L"page "+std::to_wstring(page),false);
+    wbServer7=false;wbSkipped=0;wbValid=false;wbHistory.clear();wbPage=page;wbSelected=-1;wbRows.clear();WbSend(L"page "+std::to_wstring(page),false);
 }
 static void WbProcess(){
     std::vector<std::wstring> local;{WbGuard g;local.swap(wbInbox);}
@@ -55,12 +57,16 @@ static void WbProcess(){
         auto a=Split(s);if(a.size()<3||a[0]!=L"WB4"||a[1]!=wbRequest)continue;
         if((a[2]==L"OK"||a[2]==L"ERROR"||a[2]==L"UNCERTAIN")&&a.size()==4){
             wbNotice=Short(Decode(a[3]),110);wbUncertain=a[2]==L"UNCERTAIN";
+            if(!wbAction&&wbNotice.find(L"Dock at a station")!=std::wstring::npos)wbNotice=L"Old server plugin: install WalletBank.cs 0.7 and restart FLServer";
             bool act=wbAction;WbCloseRequest();
             if(act&&!wbUncertain){wbRefresh=true;wbRefreshAt=GetTickCount64()+350;wbAmount.clear();}
             continue;
         }
         if(wbAction)continue;
         unsigned long long cash,bank,page,count,id;
+        if(a[2]==L"V7"&&a.size()==4&&WbNum(a[3],count)&&count<=249){
+            wbServer7=true;wbSkipped=(unsigned)count;continue;
+        }
         if(a[2]==L"BAL"&&a.size()==10&&WbNum(a[3],cash)&&cash<=2147483647ULL&&WbNum(a[4],bank)&&WbHex(a[5],64)&&
             (a[6]==L"0"||a[6]==L"1")&&WbNum(a[7],page)&&page==(unsigned)wbPage&&(a[8]==L"0"||a[8]==L"1")&&WbNum(a[9],count)&&count<=5){
             wbKey=a[5];wbLocal=a[3];wbExtended=a[4];wbLocked=a[6]==L"1";wbMore=a[8]==L"1";wbCount=(int)count;wbHistStage.clear();wbStaged.clear();wbBegin=true;continue;
@@ -72,6 +78,9 @@ static void WbProcess(){
         if(a[2]==L"HIST"&&a.size()==4&&wbBegin&&wbHistStage.size()<4){wbHistStage.push_back(Decode(a[3]));continue;}
         if(a[2]==L"END"&&a.size()==4&&wbBegin&&WbNum(a[3],count)&&count==(unsigned)wbCount&&wbStaged.size()==count){
             wbHistory=wbHistStage;wbRows=wbStaged;wbValid=true;wbNotice=wbLocked?L"Wallet locked - contact administrator":L"Type digits to enter amount. Click amount to clear. Select a wallet or pilot.";
+            if(!wbServer7)wbNotice=L"Server older than 0.7 - update WalletBank.cs and restart FLServer";
+            else if(wbSkipped)wbNotice=L"Unavailable pilots: "+std::to_wstring(wbSkipped)+L" - see WB07 server log";
+            else if(!wbLocked)wbNotice=L"Pilot Bank 0.7   /   Enter amount and select a wallet or pilot";
             WbCloseRequest();continue;
         }
     }
@@ -235,13 +244,13 @@ static void WbPaint(void* root){
     WbLabel(root,"WB4_amount",404,145,212,L"AMOUNT   /   CR",true);
     WbButton(root,20,wbAmount.empty()?L"_":wbAmount+L"_",hover);
     WbLabel(root,"WB4_pilots",404,209,205,L"ONLINE PILOTS    /    "+std::to_wstring(wbPage+1));
-    if(wbRows.empty())WbLabel(root,"WB4_empty",404,287,202,wbPending?L"Loading...":L"No other pilots online");
+    if(wbRows.empty())WbLabel(root,"WB4_empty",404,287,202,wbPending?L"Loading...":!wbValid?L"List unavailable":!wbServer7?L"Check server version":wbSkipped?L"Pilots unavailable":wbPage?L"End of list":L"No other pilots online");
     for(int i=0;i<(int)wbRows.size();i++)WbButton(root,8+i,Short(wbRows[i].name,25),hover,i==wbSelected);
     WbButton(root,2,L"PREV",hover);WbButton(root,3,L"NEXT",hover);
     WbButton(root,7,wbConfirm?L"CONFIRM SEND":L"SEND TO PILOT",hover);
     WbLabel(root,"WB4_status",402,466,650,Short(wbNotice,82));
     WbLabel(root,"WB4_log",402,494,620,L"RECENT TRANSFERS    /    UTC",true);
-    if(wbHistory.empty())WbLabel(root,"WB4_nolog",402,542,620,L"No confirmed transfers");
+    if(wbValid&&wbHistory.empty())WbLabel(root,"WB4_nolog",402,542,620,L"No confirmed transfers");
     for(int i=0;i<(int)wbHistory.size();i++){
         char name[32];sprintf_s(name,"WB4_log%d",i);WbLabel(root,name,402,521+23*i,650,Short(wbHistory[i],78));
     }
@@ -335,40 +344,27 @@ static void WbAuditProtected(void* root){
     __try{WbAuditCapture(root);}
     __except(EXCEPTION_EXECUTE_HANDLER){Log("UIAUDIT stopped at unreadable control; wallet unaffected.");}
 }
+// The dealer never owns F9. Only suspend its controls under the independent window.
 static bool WbPre(void* self){
-    if(flyRoot||wbFault||!Root(self))return false;
-    unsigned b=*reinterpret_cast<const unsigned*>(0x66873c);
-    if(wbRoot!=self||wbBase!=b){if(wbPending&&wbAction)wbUncertain=true;WbCloseRequest();wbHidden.clear();wbRoot=self;wbBase=b;wbActive=false;wbValid=false;wbEdge.Reset();wbAuditEdge.Reset();wbAuditUntil=0;}
+    if(!Root(self))return false;
+    if(wbRoot!=self){wbHidden.clear();wbRoot=self;}
     WbRestore(self);
-    if(!(Read<unsigned char>(self,0x6c)&1)||Read<unsigned>(self,0x978)!=1){
-        if(wbActive){WbHideOwn(self);wbActive=false;wbValid=false;if(wbPending&&wbAction)wbUncertain=true;WbCloseRequest();}
-        return false;
-    }
-    AttachTransferKeyHook();transferKeyArmed=true;
-    if(wbAuditEdge.Poll(OwnForeground(),(GetAsyncKeyState(VK_F10)&0x8000)!=0,GetTickCount64()))WbAuditProtected(self);
-    if(wbExit||wbEdge.Poll(OwnForeground(),(GetAsyncKeyState(VK_F9)&0x8000)!=0,GetTickCount64())){
-        wbExit=false;
-        if(wbActive){if(!wbPending||!wbAction){wbActive=false;stockView.Restart();cargoView.Restart();DropOffer();transferInput.Reset();WbHideOwn(self);WbCloseRequest();wbValid=false;Log("Wallet F9 closed; stock controls restored.");}}
-        else if(!busyRequest||!actionRequest){
-            if(busyRequest&&!actionRequest){CloseRequest();if(pageRequest)RetryView();pageRequest=false;}
-            RestoreTransferWelcome(self);HideBinControls(self);binOpen=false;binPage=0;DropOffer();transferInput.Reset();
-            wbHistory.clear();wbRefresh=false;wbLocal=wbExtended=L"-";wbPressed=-1;wbHeld=true;wbFromBank=false;wbToBank=true;
-            wbPaintLogged=false;
-            Log("Pilot Bank 0.5 F9 open.");
-            wbActive=true;wbAmount.clear();wbRows.clear();wbPage=0;wbSelected=-1;wbConfirm=false;
-            if(!wbUncertain)WbPage(0);else wbNotice=L"Previous transfer uncertain; contact administrator";
-        }
-    }
-    if(wbActive){WbProcess();return true;}
-    return false;
+    if(!flyRoot||!wbActive||!(Read<unsigned char>(self,0x6c)&1))return false;
+    return Read<unsigned>(self,0x978)==1;
 }
-static bool WbOwnsLeft(void* self){return !flyRoot&&wbActive&&wbRoot&&self&&Read<void*>(self,0x360)==wbRoot&&self==Read<void*>(wbRoot,0x974);}
+static bool WbOwnsLeft(void* self){return flyRoot&&wbActive&&wbRoot&&self&&Read<void*>(self,0x360)==wbRoot&&self==Read<void*>(wbRoot,0x974);}
 static bool WbTest(){
     unsigned long long n=0;
     for(int i=0;i<21;i++){
         const auto& b=wbBoxes[i];
         if(WbHit(b.x,b.y-26,800,600)!=i||WbHit(2*b.x,2*(b.y-26),1600,1200)!=i)return false;
     }
+    wbPending=true;wbRequest=std::wstring(32,L'a');wbPage=0;wbAction=false;wbAt=GetTickCount64();
+    std::wstring prefix=L"WB4|"+wbRequest+L"|";
+    wbInbox={prefix+L"V7|0",prefix+L"BAL|250206623|1000000|"+std::wstring(64,L'b')+L"|0|0|0|2",
+        prefix+L"ROW|2|"+std::wstring(64,L'c')+L"|UGlsb3Qx",prefix+L"ROW|4|"+std::wstring(64,L'd')+L"|UGlsb3Qy",prefix+L"END|2"};
+    WbProcess();
+    if(!wbValid||!wbServer7||wbRows.size()!=2||wbLocal!=L"250206623"||wbExtended!=L"1000000"||wbRows[1].name!=L"Pilot2")return false;
     if(WbMoney(L"1234567890")!=L"1,234,567,890")return false;
     return WbNum(L"18446744073709551615",n)&&n==~0ULL&&!WbNum(L"18446744073709551616",n)&&!WbNum(L"-1",n)&&!WbNum(L"",n)&&WbHex(L"0123456789abcdef0123456789abcdef",32);
 }

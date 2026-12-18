@@ -1,6 +1,7 @@
 // Independent NN control, owned and driven by the game UI thread.
 static bool flyInstalled=false,flyFailed=false;
 static TransferInputEdge flyEdge;
+static unsigned flyBase=0;
 static void* FlyFind(const char* name){
     return reinterpret_cast<void*(__cdecl*)(const char*)>(0x59da10)(name);
 }
@@ -46,22 +47,24 @@ static void FlyOpen(){
     }
     WriteUi<unsigned char>(flyRoot,0x6c,Read<unsigned char>(flyRoot,0x6c)|3);
     AttachTransferKeyHook();transferKeyArmed=true;
+    flyBase=*reinterpret_cast<const unsigned*>(0x66873c);
     wbActive=true;wbExit=false;wbRefresh=false;wbConfirm=false;wbFromBank=true;wbToBank=true;
     wbPage=0;wbSelected=wbPressed=-1;wbHeld=true;wbValid=false;
     wbLocal=wbExtended=L"-";wbRows.clear();wbHistory.clear();wbAmount.clear();
     if(!wbUncertain)WbPage(0);else wbNotice=L"Previous transfer uncertain; contact administrator";
-    Log("Wallet 0.6 flight open");
+    Log("Wallet 0.7 independent panel open");
 }
 static void FlyUpdate(){
-    bool flight=!*reinterpret_cast<const unsigned*>(0x66873c);
+    const unsigned current=*reinterpret_cast<const unsigned*>(0x66873c);
     bool pressed=flyEdge.Poll(OwnForeground(),(GetAsyncKeyState(VK_F9)&0x8000)!=0,GetTickCount64());
-    if(flight&&!flyRoot&&wbRoot){
-        if(wbPending&&wbAction)wbUncertain=true;
-        WbCloseRequest();wbHidden.clear();wbRoot=nullptr;wbActive=false;wbRefresh=false;wbValid=false;wbExit=false;
-    }
-    if(!flyRoot&&(!flight||!pressed))return;
-    if(!flight||!(*reinterpret_cast<void**>(0x67ecac))||!FlyFind("NN_MainButton")){
+    if(!flyRoot&&!pressed)return;
+    if(!(*reinterpret_cast<void**>(0x67ecac)) || (flyRoot&&current!=flyBase)){
         if(flyRoot)FlyClose();return;
+    }
+    if(!flyRoot){
+        if(!FlyFind("NN_MainButton")&&!current)return;
+        if(busyRequest&&actionRequest){Log("F9 deferred: warehouse transaction pending");return;}
+        wbRoot=nullptr;wbHidden.clear();
     }
     if(!flyRoot){FlyOpen();if(!flyRoot)return;}
     else if(!FlyOwned()||wbExit||(pressed&&!(wbPending&&wbAction))){FlyClose();return;}

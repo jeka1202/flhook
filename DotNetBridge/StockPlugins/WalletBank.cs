@@ -294,7 +294,7 @@ public sealed class WalletBank : Plugin {
                 if(e.Section.Equals("General",StringComparison.OrdinalIgnoreCase)&&e.Key.Equals("auto_initialize",StringComparison.OrdinalIgnoreCase))
                     autoInitialize=e.Value.Split(';')[0].Trim().Equals("yes",StringComparison.OrdinalIgnoreCase);
             }
-            Log(enabled?"Wallet bank configured; opening journal on first ready callback.":"Wallet bank disabled.");
+            Log(enabled?"WalletBank 0.7 configured; opening journal on first ready callback.":"Wallet bank disabled.");
         }catch(Exception e){Disable("configuration "+e.Message);}
     }
     private bool Ready(){
@@ -308,7 +308,7 @@ public sealed class WalletBank : Plugin {
             ledger=new WalletBankLedger(path);
             RecoverOnStartup();
             foreach(var t in ledger.PeerPending())Log("Pending peer "+t.Id+" "+t.NameA+" -> "+t.NameB+" amount="+t.Amount+" native A "+t.NativeA+" -> "+t.AfterA+" native B "+t.NativeB+" -> "+t.AfterB);
-            Log("Wallet.NET v0.6 bank ready. Pending operations: "+ledger.PendingAll().Length+"; peer: "+ledger.PeerPending().Length);
+            Log("Wallet.NET v0.7 bank ready. Pending operations: "+ledger.PendingAll().Length+"; peer: "+ledger.PeerPending().Length);
             return true;
         }catch(Exception e){Disable("journal open failed; restore existing journal or enable auto_initialize only on a verified first install: "+e.Message);return false;}
     }
@@ -498,7 +498,7 @@ public sealed class WalletBank : Plugin {
             foreach(var info in Server.Players){
                 if(info.Id>=1&&info.Id<=249){onlineSlots.Add(info.Id);listed++;}
             }
-        }catch(Exception ex){Log("WB51 Players: "+ex.GetType().Name);}
+        }catch(Exception ex){Log("WB07 Players: "+ex.GetType().Name);}
         long now=clock.ElapsedMilliseconds;
         if(now>=nextDiscovery){
             nextDiscovery=now+15000;
@@ -517,16 +517,19 @@ public sealed class WalletBank : Plugin {
             try{
                 var other=GetIdentity(Server.GetPlayer(slot),false);
                 if(seen.Add(other.Key))pilots.Add(new KeyValuePair<uint,Identity>(slot,other));
-                else {rejected++;Log("WB51 duplicate identity slot="+slot);}
+                else {rejected++;Log("WB07 duplicate identity slot="+slot);}
             }catch(Exception ex){
                 rejected++;
-                Log("WB51 recipient slot="+slot+" skipped: "+ex.GetType().Name+" "+(ex is InvalidOperationException||ex is GameApiException?ex.Message:""));
+                Log("WB07 recipient slot="+slot+" skipped: "+ex.GetType().Name+" "+(ex is InvalidOperationException||ex is GameApiException?ex.Message:""));
             }
         }
-        Log("WB51 requester="+p.Id+" listed="+listed+" active="+onlineSlots.Count+" recipients="+pilots.Count+" rejected="+rejected+" page="+page);
+        Log("WB07 requester="+p.Id+" listed="+listed+" active="+onlineSlots.Count+" recipients="+pilots.Count+" rejected="+rejected+" page="+page);
         pilots.Sort((a,b)=>StringComparer.OrdinalIgnoreCase.Compare(a.Value.Name,b.Value.Name));
         int from=page*5,count=Math.Max(0,Math.Min(5,pilots.Count-from));
-        Frame(p,req,"BAL",p.Cash.ToString(Inv),ledger.Balance(id.Key).ToString(Inv),id.Key,ledger.Locked(id.Key)?"1":"0",page.ToString(Inv),pilots.Count>from+count?"1":"0",count.ToString(Inv));
+        int local=p.Cash;
+        ulong extended=ledger.Balance(id.Key);
+        Frame(p,req,"V7",rejected.ToString(Inv));
+        Frame(p,req,"BAL",local.ToString(Inv),extended.ToString(Inv),id.Key,ledger.Locked(id.Key)?"1":"0",page.ToString(Inv),pilots.Count>from+count?"1":"0",count.ToString(Inv));
         for(int i=0;i<count;i++){
             var row=pilots[from+i];
             Frame(p,req,"ROW",row.Key.ToString(Inv),row.Value.Key,B64(row.Value.Name));
@@ -570,6 +573,8 @@ public sealed class WalletBank : Plugin {
         try{target.Reply("Wallet: received "+Num(amount)+" CR from "+a.Name);}catch{}
     }
     private readonly Dictionary<uint,long> uiLast=new Dictionary<uint,long>();
+    [Command("walletversion")]
+    public void VersionCommand(Player p,string args){p.Reply("WalletBank 0.7 / independent F9");}
     [Command("walletui4")]
     public void UiCommand(Player p,string args){
         var parts=(args??"").Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries);

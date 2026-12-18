@@ -1,7 +1,7 @@
-name: Wallet.NET v0.6 x86 candidate
+name: Wallet.NET v0.7 x86 candidate
 on:
   push:
-    branches: [pilot-bank-flight-v06]
+    branches: [pilot-bank-independent-v07]
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +50,6 @@ jobs:
           copy /Y WalletClient\PILOT_BANK_RU.md WalletClient\dist\ || exit /b 1
       - uses: actions/upload-artifact@v4
         with:
-          name: Wallet.NET-v0.6-client-server-x86-candidate
+          name: Wallet.NET-v0.7-client-server-x86-candidate
           path: WalletClient/dist/
           if-no-files-found: error
