@@ -1,0 +1,6 @@
+set(CUR_PROJECT "PilotSeat")
+add_library(PilotSeat SHARED Source/PilotSeat.cpp ${ROOT_DIR}/PCH.cpp ${ROOT_DIR}/PCH.hpp)
+target_link_libraries(PilotSeat PRIVATE FLUF "${SDK_PATH}/lib/FLCoreCommon.lib")
+target_precompile_headers(PilotSeat PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${ROOT_DIR}/PCH.hpp>")
+set_general_targets(PROJECT_NAME PilotSeat)
+set_linux_msvc_includes(PROJECT_NAME PilotSeat)
