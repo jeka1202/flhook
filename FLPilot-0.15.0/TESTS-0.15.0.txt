@@ -1,0 +1,28 @@
+Journal: exact batches, bounded complete lines, catch-up after pause, and full copy passed.
+Rock approach: 50m surface gap at ±8m/s drift, speed/acceleration caps, swept safety passed.
+Model fire: actual flight, first local collision, no phantom target, miss expiry. First-person projection: front, back and rotated camera passed.
+Field comparison: bounded observation window, duplicate suppression, out-of-range and undecodable cargo tests passed.
+Group invite: manual/automatic, invalid and expired invitations, single accept, wire format passed.
+Native identity, single/multiple gun frames and field safety tests passed.
+Cruise, gate, lane and permission encoders passed.
+Defence: ordinary/compressed shot, threat direction, pre-attack contact and fresh-position gate passed; passive cargo parser passed.
+Combat steering: lead pursuit, both strafing sides, close break, mapped obstacle, turn cap and leash passed.
+synthetic: 2 legs; 10770.3 m; arrival at <10000, 0, 0>; 135.0 s
+Navigation tests passed.
+Capture 1: 14 volleys, 6 mining reports, 18 collisions, 6 server objects, 6 deliveries. Unique matches and byte checks passed.
+Capture 2: 20 volleys, 4 mining reports, 12 collisions, 4 server objects, 12 deliveries. Unique matches and byte checks passed.
+CREATELOOT: 6 compressed and 12 raw messages passed.
+5000 cargo matches, duplicate filtering and rolling window passed.
+Failed send, miss, unarmed hit, wrong location, quantity, indices, duplicate, expired response and no retries passed.
+Sweep: 90s blocked, 500m bound, moving view, target reacquired, shot, cargo match and stop passed.
+Continuous mining: 150 matched volleys in 263.7s. Still active.
+Base launch, ship response, approach and one confirmed cargo match via simulated network passed.
+Bot: synthetic DATA, SUR cube, mounted guns, aim, fire, first contact, loot dispatch, series, stop, ship change, disconnect, rejected shot, timeout, empty power and dry run passed.
+BINI dynamic asteroid, crate, commodity, count range and invalid loot bounds passed.
+Profiles passed: empty, save error, explicit creation, repeat load, missing known, changed account/file.
+Map: two directed jumps, same/unknown/unreachable systems, wait and cancellation passed.
+Autopilot passed: names, direct, reverse, refusal, queued, granted, two lanes, final approach.
+Compound SUR: two solid hulls, ignored wrap, gap, first contact and broken index passed.
+Static rotated SUR with separate dynamic loot and restricted static ore pocket passed.
+Mixed field passed: static and dynamic rocks coexist, fixed position stable.
+LI09 synthetic DATA without LI01: two logged positions, rotated field, ring, mod ore, static aim-only, dynamic without ore passed.

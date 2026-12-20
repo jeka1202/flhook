@@ -1,0 +1,24 @@
+<Project>
+
+  <!-- Shared settings for core, command line and GUI. -->
+  <PropertyGroup>
+    <!-- DirectPlay structures and handles use the 32-bit layout (like Freelancer itself). -->
+    <PlatformTarget>x86</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- Generate XML documentation; missing comments on public members fail the build (CS1591). -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <WarningsAsErrors>CS1591</WarningsAsErrors>
+  </PropertyGroup>
+
+  <!-- Product information shared by all assemblies. -->
+  <PropertyGroup>
+    <Product>FLTestClient</Product>
+    <Authors>TheHuor</Authors>
+    <Copyright>Copyright (c) 2026 TheHuor</Copyright>
+    <RepositoryUrl>https://github.com/TheHuor/FLTestClient</RepositoryUrl>
+  </PropertyGroup>
+
+  <PropertyGroup><Version>0.15.0</Version></PropertyGroup>
+</Project>
