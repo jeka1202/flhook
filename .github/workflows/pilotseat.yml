@@ -34,6 +34,7 @@ jobs:
           python -m pip install -r requirements.txt || exit /b 1
           python cli.py dependencies || exit /b 1
           python cli.py configure || exit /b 1
+          if exist modules\retold rmdir /s /q modules\retold
           cmake --preset=release -DNO_POST_BUILD=TRUE -DBUILD_SAMPLES=TRUE || exit /b 1
           cmake --build build/RelWithDebInfo --config RelWithDebInfo --target PilotSeat || exit /b 1
           mkdir "%GITHUB_WORKSPACE%\FLPilot\PilotSeat\out\modules"
