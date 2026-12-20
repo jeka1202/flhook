@@ -1,0 +1,46 @@
+name: PilotSeat Windows x86
+on:
+  push:
+    branches: [pilotseat-build]
+    paths: ['FLPilot/PilotSeat/**', '.github/workflows/pilotseat.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Build
+        shell: cmd
+        run: |
+          set "PATH=C:\Program Files\7-Zip;%PATH%"
+          git clone --no-checkout https://github.com/TheStarport/FLUF.git "%RUNNER_TEMP%\FLUF" || exit /b 1
+          cd /d "%RUNNER_TEMP%\FLUF"
+          git checkout --detach 9b320fdd00dd868337bfbb9ade606d9dbfbecdf9 || exit /b 1
+          git submodule update --init --recursive || exit /b 1
+          mkdir modules\PilotSeat\Source
+          copy /Y "%GITHUB_WORKSPACE%\FLPilot\PilotSeat\Source\PilotSeat.cpp" modules\PilotSeat\Source\ || exit /b 1
+          copy /Y "%GITHUB_WORKSPACE%\FLPilot\PilotSeat\CMakeLists.txt" modules\PilotSeat\ || exit /b 1
+          python -m venv env || exit /b 1
+          call env\Scripts\activate.bat || exit /b 1
+          python -m pip install -r requirements.txt || exit /b 1
+          python cli.py dependencies || exit /b 1
+          python cli.py configure || exit /b 1
+          cmake --preset=release -DNO_POST_BUILD=TRUE -DBUILD_SAMPLES=TRUE || exit /b 1
+          cmake --build build/RelWithDebInfo --config RelWithDebInfo --target PilotSeat || exit /b 1
+          mkdir "%GITHUB_WORKSPACE%\FLPilot\PilotSeat\out\modules"
+          copy /Y build\RelWithDebInfo\FLUF\FLUF.dll "%GITHUB_WORKSPACE%\FLPilot\PilotSeat\out\" || exit /b 1
+          copy /Y build\RelWithDebInfo\modules\PilotSeat\PilotSeat.dll "%GITHUB_WORKSPACE%\FLPilot\PilotSeat\out\modules\" || exit /b 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PilotSeat-win-x86
+          path: FLPilot/PilotSeat/out/
+          if-no-files-found: error
